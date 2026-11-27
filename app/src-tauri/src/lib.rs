@@ -2,6 +2,7 @@ mod commands;
 pub mod gen5_party;
 mod live_driver;
 mod mock;
+mod persistence;
 pub mod retroarch_bridge;
 mod state;
 mod types;

@@ -13,43 +13,80 @@
 //! all-empty team just because of a transient hiccup. There is no retained
 //! connection: each tick opens a fresh UDP "connection" (cheap - UDP has no
 //! handshake), which sidesteps having to detect/recover a stale socket.
+//!
+//! The run number/timer are also tied to *which save file* is loaded (by
+//! Trainer ID + Secret ID, see `white2_addresses::TRAINER_IDS`) via
+//! `persistence` - so reopening the app (or RetroArch) against the same
+//! save resumes the same run instead of resetting the clock to zero. See
+//! `persistence.rs` for the on-disk format.
 
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::gen5_party::{decrypt_party_pokemon, PARTY_SLOT_STRIDE};
+use crate::persistence;
 use crate::retroarch_bridge::RetroArchClient;
 use crate::state::AppState;
 use crate::types::{SlotStatus, TeamSlot, VariantTier};
-use crate::white2_addresses::{PARTY_BASE, PARTY_COUNT};
+use crate::white2_addresses::{PARTY_BASE, PARTY_COUNT, TRAINER_IDS};
 
 const RETROARCH_ADDR: &str = "127.0.0.1:55355";
 const PARTY_SIZE: usize = 6;
 
 pub fn start_driver(app: AppHandle) {
+    let store_path = persistence::store_path(&app);
+    let mut store = store_path.as_deref().map(persistence::load).unwrap_or_default();
+    let mut current_save_key: Option<String> = None;
+
     std::thread::spawn(move || loop {
         std::thread::sleep(std::time::Duration::from_secs(1));
 
         let state = app.state::<AppState>();
-        let team = read_live_team();
-        let connected = team.is_some();
+        let read = read_live_state();
+        let connected = read.is_some();
 
         let mut run = state.run.lock().unwrap();
         run.connected = connected;
-        if connected {
-            run.timer_seconds += 1;
-        }
-        let run_snapshot = run.clone();
-        drop(run);
-        let _ = app.emit("run:update", run_snapshot);
 
-        if let Some(team) = team {
+        if let Some((team, (trainer_id, secret_id))) = read {
+            let key = persistence::save_key(trainer_id, secret_id);
+            if current_save_key.as_deref() != Some(key.as_str()) {
+                // First tick ever, or the loaded save changed underneath us
+                // (RetroArch loaded a different save file) - (re)seed
+                // run_number/timer_seconds from whatever's on disk for this
+                // save's identity, creating a fresh record if it's new.
+                let record = persistence::resolve_record(&mut store, &key);
+                run.run_number = record.run_number;
+                run.timer_seconds = record.timer_seconds;
+                current_save_key = Some(key);
+            }
+
+            run.timer_seconds += 1;
+            if let Some(key) = &current_save_key {
+                if let Some(record) = store.saves.get_mut(key) {
+                    record.timer_seconds = run.timer_seconds;
+                }
+            }
+            if let Some(path) = &store_path {
+                persistence::save(path, &store);
+            }
+
             *state.team.lock().unwrap() = team.clone();
+            let run_snapshot = run.clone();
+            drop(run);
+            let _ = app.emit("run:update", run_snapshot);
             let _ = app.emit("team:update", team);
+        } else {
+            let run_snapshot = run.clone();
+            drop(run);
+            let _ = app.emit("run:update", run_snapshot);
         }
     });
 }
 
-fn read_live_team() -> Option<Vec<TeamSlot>> {
+/// Reads the live team and the current save's Trainer ID/Secret ID in one
+/// RetroArch "connection" (cheap - just reuses the same UDP socket for both
+/// reads). Both have to succeed for this to count as a usable live read.
+fn read_live_state() -> Option<(Vec<TeamSlot>, (u16, u16))> {
     let client = RetroArchClient::connect(RETROARCH_ADDR).ok()?;
     let count = client.read_core_memory(PARTY_COUNT, 1).ok()?[0] as usize;
 
@@ -68,11 +105,14 @@ fn read_live_team() -> Option<Vec<TeamSlot>> {
 
         team.push(match decoded {
             Some(mon) => {
-                // HP isn't located yet (see gen5_party.rs) - show 0/0 rather
-                // than a guess, but don't let that masquerade as "fainted":
-                // we know this Pokemon exists and has a level, that's enough
-                // to call it Alive until HP is found.
                 let (hp_current, hp_max) = mon.hp.unwrap_or((0, 0));
+                // Once HP is real, a Pokemon with 0 current HP is fainted;
+                // until then (hp is None), fall back to "we know it exists
+                // and has a level, so call it Alive" rather than guessing.
+                let status = match mon.hp {
+                    Some((current, _)) if current == 0 => SlotStatus::Dead,
+                    _ => SlotStatus::Alive,
+                };
                 TeamSlot {
                     slot_index: slot as u8,
                     species: Some(mon.species.to_string()),
@@ -80,7 +120,7 @@ fn read_live_team() -> Option<Vec<TeamSlot>> {
                     level: mon.level as u32,
                     hp_current: hp_current as i32,
                     hp_max: hp_max as i32,
-                    status: SlotStatus::Alive,
+                    status,
                     variant_tier: VariantTier::None, // No real variant system yet.
                 }
             }
@@ -97,5 +137,9 @@ fn read_live_team() -> Option<Vec<TeamSlot>> {
         });
     }
 
-    Some(team)
+    let ids_raw = client.read_core_memory(TRAINER_IDS, 4).ok()?;
+    let trainer_id = u16::from_le_bytes([ids_raw[0], ids_raw[1]]);
+    let secret_id = u16::from_le_bytes([ids_raw[2], ids_raw[3]]);
+
+    Some((team, (trainer_id, secret_id)))
 }
