@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { TeamSlot } from "$lib/types";
   import { tierInfo } from "$lib/tierInfo";
+  import SpeciesSprite from "./SpeciesSprite.svelte";
 
   let { slot, compact = false }: { slot: TeamSlot; compact?: boolean } = $props();
 
@@ -24,6 +25,12 @@
     title="{displayName}{slot.species && slot.nickname ? ` (${slot.species})` : ''} - Lv. {slot.level}{slot.variantTier !== 'none' ? ' - ' + info.label : ''}"
   >
     <div class="row-top">
+      <SpeciesSprite
+        species={slot.species}
+        size={compact ? 20 : 26}
+        grayscale={isDead}
+        glowColor={slot.variantTier !== "none" ? info.color : null}
+      />
       <span class="name">
         {#if isDead}<span class="gravestone">🪦</span>{/if}
         {displayName}
@@ -88,10 +95,18 @@
 
   .row-top {
     display: flex;
-    justify-content: space-between;
-    align-items: baseline;
+    align-items: center;
+    gap: 6px;
     font-weight: 600;
     font-size: 13px;
+  }
+
+  .name {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 
   .gravestone {
