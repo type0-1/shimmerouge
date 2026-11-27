@@ -1,5 +1,7 @@
 mod commands;
+mod gen5_party;
 mod mock;
+mod retroarch_bridge;
 mod state;
 mod types;
 
