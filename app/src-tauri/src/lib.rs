@@ -3,6 +3,7 @@ pub mod gen5_party;
 mod live_driver;
 mod mock;
 pub mod retroarch_bridge;
+pub mod rules_engine;
 mod state;
 mod types;
 pub mod white2_addresses;
