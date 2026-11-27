@@ -174,6 +174,10 @@ cargo test --test emu_ipc        # the emu_* commands through Tauri's mock IPC
 export SHIMMEROGUE_ROM="/path/to/White 2.nds"
 cargo run --release --example embedded_emu_proof
 SHIMMEROGUE_DUMP_DIR=/tmp/emu cargo run --release --example embedded_emu_proof
+
+# scripted input, PNG checkpoints and a GPU probe (see §8.1)
+SHIMMEROGUE_DUMP_DIR=/tmp/script cargo run --release --example play_script -- \
+  "wait:400, tap:a:4:16:40, shot:title, tap:start:4:16:8, shot:menu, probe:120"
 ```
 
 ### The actual window
@@ -330,6 +334,7 @@ app/src-tauri/src/embedded/
 app/src/lib/emu.ts                           typed client + frame decoding
 app/src/lib/components/emu/EmulatorView.svelte   the window itself
 app/src-tauri/examples/embedded_emu_proof.rs the end-to-end proof (needs a ROM)
+app/src-tauri/examples/play_script.rs        scripted input + PNG checkpoints
 app/src-tauri/tests/emu_ipc.rs               the command layer, via mock IPC
 ```
 
@@ -601,13 +606,43 @@ census of the 64×64 4bpp sprites that a Pokémon battle sprite is assembled
 from. The measurement tool is built and tested.
 
 What is missing is a battle to point it at. There is no save file on this
-machine (no `.sav` next to the ROM, nothing in RetroArch's `saves/`), and
-reaching wild grass from a cold boot means playing through the Aspertia City
-opening — including a touchscreen name-entry keyboard, which is not something
-to script blind. The honest position is that this is a ten-minute job *for a
-human with a save file* and an open-ended one for an automated script.
+machine — no `.sav` beside the ROM, nothing in RetroArch's `saves/` — so the
+only route is to play the Aspertia City opening from a cold boot.
 
-Two ways to close it, in order of preference:
+### 8.1 How far the automated attempt got
+
+`examples/play_script` was written for exactly this and it works. From a cold
+boot, scripted input reliably reaches **Aspertia City with the player outside
+their house**, confirmed from main RAM rather than from pixels:
+
+```
+zone 427 (Aspertia City), party 0, no battle
+```
+
+The script that gets there (about 14,000 frames, ~15s of wall time at
+unlimited speed):
+
+```text
+wait:400, tap:a:4:16:40, tap:start:4:16:8, tap:a:4:16:480,
+hold:left:60, hold:down:180, hold:left:120, hold:down:120,
+tap:a:4:16:120, hold:left:90, hold:down:360
+```
+
+Pleasantly, the name-entry screen was **not** the blocker it was expected to
+be — mashing A walks straight through both the player and rival name prompts.
+
+The blocker is navigation. After leaving the house the player can be walked
+around a few screens of the city, but every route out of the reachable pocket
+is closed: `hold:up` from the eastern corner (the pond) and from the western
+edge (by the two-storey building) both leave the view unchanged, and the zone
+id never moves off 427. A wild battle needs a Pokémon in the party, the
+starter comes from Bianca at the Aspertia Outlook, and blind wall-following
+did not find the way up there in roughly a dozen rounds. What is needed is
+either someone who knows the route, or coordinates to steer by — the player's
+X/Y are presumably near the zone fields off `MAIN_POINTER_ADDR` and finding
+them would turn this from guesswork into a search.
+
+### 8.2 Two ways to close it, in order of preference
 
 1. **Expose `NDS::DoSavestate` through the shim** (§7). Then a savestate taken
    once in a battle makes this measurement — and every future recolor
@@ -617,7 +652,16 @@ Two ways to close it, in order of preference:
    walk into grass, and press **Probe GPU** in the window. The readout names
    OBJ ext-pal per engine, churn in bytes per frame over a 120-frame sample
    (with the peak single-frame figure, since an average hides a once-a-second
-   full-palette rewrite), and the 4bpp banks in use.
+   full-palette rewrite), and the 4bpp banks in use. This is the ten-minute
+   version for anyone who has a save; `SHIMMEROGUE_SAVE=…` does the same from
+   `play_script`. Use a **copy** — `emu_start` never defaults a save path
+   precisely so a real playthrough can't be damaged by accident.
+
+Note that the *first rival battle*, immediately after receiving the starter,
+would answer both questions nearly as well as a wild encounter: the battle
+scene is rendered the same way, and it is much closer to the opening than
+Route 19's grass is. If the navigation problem above gets solved, stop there
+first.
 
 What is already known, and does not change: churn is **0 bytes/frame** at both
 the title screen and the main menu, measured over 120 frames each, and
