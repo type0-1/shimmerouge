@@ -1,0 +1,3 @@
+[submodule "app/src-tauri/melonDS"]
+	path = app/src-tauri/melonDS
+	url = https://github.com/melonDS-emu/melonDS

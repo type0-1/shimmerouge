@@ -1,2 +1,26 @@
 .DS_Store
 .claude/worktrees/
+
+# ---------------------------------------------------------------------------
+# Never commit copyrighted console data or user game data, anywhere in the tree
+# (including inside the melonDS submodule's working directory, which may
+# generate save files next to a ROM while testing).
+# ---------------------------------------------------------------------------
+*.nds
+*.dsv
+*.sav
+*.sav.bak
+*.srm
+*.mcs
+*.bin.bak
+*.nand
+*.nand.bak
+bios7.bin
+bios9.bin
+bios7i.bin
+bios9i.bin
+firmware.bin
+nand.bin
+dsikeys.bin
+/local/
+**/local-roms/
