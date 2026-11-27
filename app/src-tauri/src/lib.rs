@@ -1,9 +1,10 @@
 mod commands;
-mod gen5_party;
+pub mod gen5_party;
 mod mock;
-mod retroarch_bridge;
+pub mod retroarch_bridge;
 mod state;
 mod types;
+pub mod white2_addresses;
 
 use state::AppState;
 

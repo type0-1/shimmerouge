@@ -103,4 +103,20 @@ mod tests {
         let resp = "READ_CORE_MEMORY 2000000 no descriptor for address\n";
         assert!(parse_read_response(resp).is_err());
     }
+
+    #[test]
+    fn rejects_unmapped_address_error_format() {
+        // Exact format observed live against RetroArch 1.22.2 + melonDS core
+        // for an address outside any mapped region.
+        let resp = "READ_CORE_MEMORY 4000000 -1 no descriptor for address\n";
+        assert!(parse_read_response(resp).is_err());
+    }
+
+    #[test]
+    fn parses_uppercase_hex_bytes() {
+        // Real RetroArch responses use uppercase hex pairs, e.g. reading the
+        // White 2 (USA) cartridge game-code mirror returns ASCII "IRDO".
+        let resp = "READ_CORE_MEMORY 2fffe0c 49 52 44 4F\n";
+        assert_eq!(parse_read_response(resp).unwrap(), b"IRDO".to_vec());
+    }
 }

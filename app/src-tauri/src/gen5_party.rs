@@ -1,23 +1,27 @@
 //! Decryption for Generation 4/5 party Pokémon data (White 2 reuses the same
-//! structure as Gen 4). This is well-documented by the ROM-hacking community
-//! (Bulbapedia "Pokémon data structure in Generation IV", PKHeX, and many
-//! other independent tools agree on this layout) but has NOT yet been
-//! validated against a real live dump from this project - do that once the
-//! memory-bridge pointer-hunt finds an address to read actual party bytes
-//! from, and fix any field offset that turns out to be wrong.
+//! encrypted-block scheme as Gen 4, but a smaller party struct - Gen 5 dropped
+//! some Gen 4 party-only fields). Struct size and field offsets below are
+//! cross-confirmed against PKHeX (`PK5.cs`/`PokeCrypto.cs`, the de-facto
+//! reference implementation) by a live pointer-hunting pass against this
+//! project's actual White 2 ROM - see project memory for the party base
+//! address (`0x0221E42C`) this is meant to be read from. Not yet validated
+//! against a real decrypted party (no save file with an active party existed
+//! during that research pass) - only the address math and struct size/offsets
+//! are confirmed, not actual field *values*.
 //!
-//! Layout of the 236-byte party-only structure:
+//! Layout of the 220-byte (0xDC) Gen 5 party-only structure:
 //!   0x00..0x04  Personality Value (PID, u32 LE)
 //!   0x04..0x06  unused/padding
 //!   0x06..0x08  Checksum (u16 LE) - seeds the block decryption
 //!   0x08..0x88  4 encrypted blocks of 32 bytes (A/B/C/D), physically stored
 //!               in an order permuted by `(PID >> 0xD) % 24`
-//!   0x88..0xEC  Unencrypted party-only stats (status, level, current/max HP,
-//!               stats) - confidence on the *exact* sub-offsets here is lower
-//!               than the encrypted-block algorithm; flagged per-field below.
+//!   0x88..0xDC  Unencrypted party-only stats (status, level, current/max HP,
+//!               stats, held mail, ribbons) - offsets below match PKHeX.
 
 const ENCRYPTED_LEN: usize = 128; // 4 blocks x 32 bytes
-const PARTY_LEN: usize = 236;
+const PARTY_LEN: usize = 0xDC; // 220 bytes - PKHeX's SIZE_5PARTY
+/// Byte stride between consecutive party slots in White 2's live RAM.
+pub const PARTY_SLOT_STRIDE: usize = PARTY_LEN;
 
 /// Which logical block (0=Growth, 1=Attacks, 2=EVs&Condition, 3=Misc) sits at
 /// each physical position, indexed by `(PID >> 0xD) % 24`. Standard table used
@@ -67,7 +71,7 @@ fn unshuffle_blocks(pid: u32, physical: &[u8; ENCRYPTED_LEN]) -> [[u8; 32]; 4] {
     logical
 }
 
-/// Decrypts a 236-byte party-only Pokémon structure. Returns `None` if `raw`
+/// Decrypts a 220-byte party-only Pokémon structure. Returns `None` if `raw`
 /// is the wrong length or looks like an empty slot (PID and species both 0).
 pub fn decrypt_party_pokemon(raw: &[u8]) -> Option<PartyPokemon> {
     if raw.len() != PARTY_LEN {
@@ -86,10 +90,8 @@ pub fn decrypt_party_pokemon(raw: &[u8]) -> Option<PartyPokemon> {
         return None; // empty party slot
     }
 
-    // Unencrypted party-only footer, starting at 0x88. Field offsets here
-    // (status 0x88, level 0x8C, current/max HP 0x8E/0x90) are carried over
-    // from Gen 4 documentation - verify against a real dump before trusting
-    // them for White 2 specifically.
+    // Unencrypted party-only footer, starting at 0x88 (status 0x88, level
+    // 0x8C, current/max HP 0x8E/0x90) - cross-confirmed against PKHeX.
     let footer = &raw[0x88..PARTY_LEN];
     let level = footer[0x8C - 0x88];
     let hp_current = u16::from_le_bytes([footer[0x8E - 0x88], footer[0x8F - 0x88]]);
