@@ -23,6 +23,13 @@ tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 rand = "0.9"
+# "Option B": the melonDS core compiled into our own process. Additive -- the
+# RetroArch path (retroarch_bridge/live_driver) is untouched and still the
+# default data source. A plain path dependency, deliberately not a workspace
+# member, so melonds-sys keeps its own lockfile. Requires the melonDS
+# submodule to be checked out:
+#   git submodule update --init app/src-tauri/melonDS
+melonds-sys = { path = "melonds-sys" }
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

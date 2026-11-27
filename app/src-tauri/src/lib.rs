@@ -1,4 +1,5 @@
 mod commands;
+pub mod embedded;
 pub mod gen5_party;
 mod live_driver;
 mod mock;
@@ -18,6 +19,10 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(AppState::default())
         .manage(mock::MockDriver::default())
+        // The embedded melonDS core. Managed state only -- no thread is
+        // spawned until `emu_start`, so this costs nothing in sessions that
+        // never open the Emulator window.
+        .manage(embedded::EmuState::default())
         .setup(|app| {
             live_driver::start_driver(app.handle().clone());
             Ok(())
@@ -40,6 +45,27 @@ pub fn run() {
             commands::debug_add_log_entry,
             commands::debug_advance_area,
             commands::debug_toggle_golden_run,
+            // --- embedded melonDS ("Option B"), additive to the above ---
+            embedded::commands::open_emulator_window,
+            embedded::commands::emu_start,
+            embedded::commands::emu_stop,
+            embedded::commands::emu_status,
+            embedded::commands::emu_default_rom_path,
+            embedded::commands::emu_frame,
+            embedded::commands::emu_key,
+            embedded::commands::emu_clear_keys,
+            embedded::commands::emu_held_keys,
+            embedded::commands::emu_touch,
+            embedded::commands::emu_release_touch,
+            embedded::commands::emu_set_paused,
+            embedded::commands::emu_set_speed,
+            embedded::commands::emu_step,
+            embedded::commands::emu_tap,
+            embedded::commands::emu_flush_save,
+            embedded::commands::emu_probe,
+            embedded::commands::emu_flood_palette,
+            embedded::commands::emu_set_palette_override,
+            embedded::commands::emu_read_main_ram,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
