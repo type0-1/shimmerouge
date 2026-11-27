@@ -26,8 +26,12 @@ use crate::gen5_party::{decrypt_party_pokemon, PARTY_SLOT_STRIDE};
 use crate::persistence;
 use crate::retroarch_bridge::RetroArchClient;
 use crate::state::AppState;
-use crate::types::{SlotStatus, TeamSlot, VariantTier};
-use crate::white2_addresses::{PARTY_BASE, PARTY_COUNT, TRAINER_IDS};
+use crate::types::{AreaState, SlotStatus, TeamSlot, VariantTier};
+use crate::white2_addresses::{
+    CURRENT_ZONE_OFFSET, MAIN_POINTER_ADDR, PARENT_ZONE_OFFSET, PARTY_BASE, PARTY_COUNT,
+    TRAINER_IDS,
+};
+use crate::white2_zones::area_name;
 
 const RETROARCH_ADDR: &str = "127.0.0.1:55355";
 const PARTY_SIZE: usize = 6;
@@ -79,6 +83,11 @@ pub fn start_driver(app: AppHandle) {
             let run_snapshot = run.clone();
             drop(run);
             let _ = app.emit("run:update", run_snapshot);
+        }
+
+        if let Some(area) = read_live_area() {
+            *state.area.lock().unwrap() = area.clone();
+            let _ = app.emit("area:update", area);
         }
     });
 }
@@ -142,4 +151,41 @@ fn read_live_state() -> Option<(Vec<TeamSlot>, (u16, u16))> {
     let secret_id = u16::from_le_bytes([ids_raw[2], ids_raw[3]]);
 
     Some((team, (trainer_id, secret_id)))
+}
+
+/// Reads the current (and parent) zone id behind the live main-pointer and
+/// resolves it to a name via `white2_zones::area_name`. `encounter_used` and
+/// `active_event` have no real data source yet (no Nuzlocke-rules/route-event
+/// system exists) - they're left at their honest defaults rather than
+/// fabricated, same as the rest of `AreaState` before this.
+fn read_live_area() -> Option<AreaState> {
+    let client = RetroArchClient::connect(RETROARCH_ADDR).ok()?;
+
+    let ptr_bytes = client.read_core_memory(MAIN_POINTER_ADDR, 4).ok()?;
+    let main_ptr = u32::from_le_bytes(ptr_bytes.try_into().ok()?);
+    let base = 0x0200_0000u32.wrapping_add(main_ptr & 0x00FF_FFFF);
+
+    let current_bytes = client
+        .read_core_memory(base.wrapping_add(CURRENT_ZONE_OFFSET), 2)
+        .ok()?;
+    let parent_bytes = client
+        .read_core_memory(base.wrapping_add(PARENT_ZONE_OFFSET), 2)
+        .ok()?;
+    let current_zone = u16::from_le_bytes(current_bytes.try_into().ok()?);
+    let parent_zone = u16::from_le_bytes(parent_bytes.try_into().ok()?);
+
+    // A stray read during research landed on an implausible, clearly-garbage
+    // value (not a real zone id - see white2_addresses.rs) right after
+    // connecting, most likely mid-menu/mid-transition. Discard anything far
+    // outside any zone id this game is known to have, rather than show it.
+    const MAX_PLAUSIBLE_ZONE_ID: u16 = 2000;
+    if current_zone > MAX_PLAUSIBLE_ZONE_ID || parent_zone > MAX_PLAUSIBLE_ZONE_ID {
+        return None;
+    }
+
+    Some(AreaState {
+        area_name: area_name(current_zone, parent_zone),
+        encounter_used: false,
+        active_event: None,
+    })
 }

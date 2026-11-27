@@ -7,6 +7,7 @@ pub mod retroarch_bridge;
 mod state;
 mod types;
 pub mod white2_addresses;
+pub mod white2_zones;
 
 use state::AppState;
 
