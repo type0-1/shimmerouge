@@ -1,0 +1,137 @@
+# Shimmerogue Event Contract (draft v0.1)
+
+Status: **draft, mock-data stage**. This is the interface between the Rust backend (game adapter + rules engine, running inside the Tauri app) and the web frontend (docked panel + Vault window). The frontend is being built against this contract using simulated/mock data, in parallel with backend work on the actual melonDS/RetroArch memory bridge. See `PROJECT_BRIEF.md` §4 for the lower-level adapter events (`battle_started`, `wild_encounter(species)`, `fainted(slot)`, `badge_earned(n)`, `area_changed(id)`, `whiteout`) that the rules engine consumes to produce the higher-level UI events below.
+
+Transport: Tauri's event system. Rust → frontend is `emit`/`listen` (push). Frontend → Rust is `invoke` (request/response).
+
+---
+
+## Push events (Rust → frontend, `emit`)
+
+| Event | Payload | Fires when |
+|---|---|---|
+| `run:update` | `RunState` | Run header info changes (timer tick, currency change, heat level, golden flag) |
+| `team:update` | `TeamSlot[6]` | Any team slot changes (HP, level, status, variant) |
+| `rules:update` | `ActiveRules` | Cards drafted, level cap changes, strike count changes |
+| `area:update` | `AreaState` | Entering a new area, encounter-used flag changes, route event starts/ends |
+| `log:append` | `LogEntry` | Any loggable moment (catch, faint, badge, event) |
+| `variant:reveal` | `VariantReveal` | A variant roll resolves on a wild encounter |
+| `draft:open` | `DraftChoice` | Badge earned, draft starts (game pauses) |
+| `draft:resolved` | `{ pickedCardId: string }` | Player picks a card (game unpauses) |
+| `warning:show` | `RuleWarning` | A rule is about to break (game freezes) |
+| `warning:cleared` | `{}` | Warning acknowledged (game unfreezes) |
+| `run:over` | `RunSummary` | Team wipe, too many strikes, or Champion beaten |
+
+## Pull commands (frontend → Rust, `invoke`)
+
+| Command | Args | Returns | Purpose |
+|---|---|---|---|
+| `get_run_state` | — | `RunState` | Initial load / reconnect |
+| `get_team` | — | `TeamSlot[6]` | Initial load / reconnect |
+| `get_rules` | — | `ActiveRules` | Initial load / reconnect |
+| `get_area` | — | `AreaState` | Initial load / reconnect |
+| `get_log` | — | `LogEntry[]` | Initial load / reconnect |
+| `get_vault` | — | `VaultData` | Open Vault window |
+| `pick_draft_card` | `{ cardId: string }` | `{}` | Player picks a draft card |
+| `acknowledge_warning` | — | `{}` | Player dismisses a rule warning |
+| `open_vault_window` | — | `{}` | Opens the separate Vault window |
+
+---
+
+## Data types
+
+```ts
+type VariantTier =
+  | "none" | "dewkissed" | "stormborn" | "eclipsed"
+  | "prismatic" | "fossil_touched" | "void";
+
+interface RunState {
+  runNumber: number;
+  mode: "classic" | "chaos" | "custom";
+  heatLevel: number;
+  timerSeconds: number;
+  currency: number;
+  isGoldenRun: boolean;
+}
+
+interface TeamSlot {
+  slotIndex: number;        // 0-5
+  species: string | null;   // null = empty slot
+  nickname?: string;
+  level: number;
+  hpCurrent: number;
+  hpMax: number;
+  status: "alive" | "dead" | "empty";
+  variantTier: VariantTier;
+}
+
+interface Card {
+  id: string;
+  name: string;
+  description: string;
+  rarity: "common" | "rare" | "legendary" | "golden";
+  kind: "blessing" | "curse" | "gamble";
+}
+
+interface ActiveRules {
+  draftedCards: Card[];
+  levelCap: number;
+  strikes: number;
+}
+
+interface RouteEvent {
+  name: string;          // e.g. "Haunted grass"
+  description: string;   // e.g. "variant odds ×3, wild +5 levels"
+}
+
+interface AreaState {
+  areaName: string;
+  encounterUsed: boolean;
+  activeEvent: RouteEvent | null;
+}
+
+interface LogEntry {
+  timestamp: string;      // ISO 8601
+  message: string;
+  kind: "catch" | "badge" | "death" | "event" | "info";
+}
+
+interface VariantReveal {
+  tier: VariantTier;
+  odds: string;           // e.g. "1 in 10,000"
+  species: string;
+  slotIndex: number;      // which team slot it's headed for, if caught
+}
+
+interface DraftChoice {
+  cards: [Card, Card, Card] | [Card, Card, Card, Card]; // 4 on golden runs
+}
+
+interface RuleWarning {
+  message: string;        // e.g. "Second encounter on Route 4. Run!"
+  severity: "notice" | "freeze";
+}
+
+interface RunSummary {
+  finalTeam: TeamSlot[];
+  highlights: LogEntry[];
+  currencyEarned: number;
+  vaultCard: {
+    runNumber: number;
+    bordered: "normal" | "gold" | "cracked";
+  };
+}
+
+interface VaultData {
+  variantsFound: { tier: VariantTier; species: string; foundAt: string }[];
+  runCards: RunSummary["vaultCard"][];
+  unlocks: { id: string; name: string; cost: number; unlocked: boolean }[];
+  records: { rarestFind: string; luckiestRun: string; longestDryStreak: string };
+}
+```
+
+---
+
+## Open items
+- Whether `run:update` ticks every second (timer) or the frontend runs its own local clock and only resyncs on other fields — matters for IPC volume. Default for mock stage: backend ticks once/sec.
+- Exact `RuleWarning` → in-game toast text duplication (the brief shows the same message appearing in both the game window overlay and the panel) — out of scope for this contract, handled by the backend's game-window-overlay effect separately.
