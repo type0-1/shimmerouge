@@ -88,7 +88,7 @@ impl OddsTable {
     /// slices starting from the thinnest one.
     fn rarest_first(&self) -> Vec<(VariantTier, u64)> {
         let mut sorted = self.entries.clone();
-        sorted.sort_by(|a, b| b.1.cmp(&a.1));
+        sorted.sort_by_key(|&(_, n)| std::cmp::Reverse(n));
         sorted
     }
 }
