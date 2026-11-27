@@ -1,5 +1,6 @@
 mod commands;
 pub mod gen5_party;
+mod live_driver;
 mod mock;
 pub mod retroarch_bridge;
 mod state;
@@ -15,7 +16,7 @@ pub fn run() {
         .manage(AppState::default())
         .manage(mock::MockDriver::default())
         .setup(|app| {
-            mock::start_driver(app.handle().clone());
+            live_driver::start_driver(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

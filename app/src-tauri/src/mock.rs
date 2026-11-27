@@ -1,14 +1,13 @@
-//! The mock-data driver. Stands in for the real game adapter + rules engine while
-//! the memory bridge is built separately. Seeds plausible starting state, ticks
-//! `run:update` once a second, and exposes debug commands the frontend (or devtools
-//! console) can call to fire every "big moment" on demand for visual testing.
+//! Debug-trigger commands the frontend (or devtools console) can call to fire
+//! every "big moment" on demand for visual testing, since the real rules
+//! engine that would produce these (variant rolls, drafts, warnings, run end)
+//! doesn't exist yet. Team data itself now comes from `live_driver` instead.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 
 use rand::seq::IndexedRandom;
 use rand::Rng;
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Emitter};
 
 use crate::state::{AppState, LOG_CAP};
 use crate::types::*;
@@ -75,179 +74,6 @@ pub fn now_iso() -> String {
     format!("1970-01-{:02}T{:02}:{:02}:{:02}.{:03}Z", 1 + days.min(27), h, m, s, millis)
 }
 
-pub fn seed_run_state() -> RunState {
-    RunState {
-        run_number: 42,
-        mode: RunMode::Classic,
-        heat_level: 1,
-        timer_seconds: 0,
-        currency: 230,
-        is_golden_run: false,
-    }
-}
-
-pub fn seed_team() -> Vec<TeamSlot> {
-    vec![
-        TeamSlot {
-            slot_index: 0,
-            species: Some("Oshawott".into()),
-            nickname: Some("Finn".into()),
-            level: 17,
-            hp_current: 48,
-            hp_max: 52,
-            status: SlotStatus::Alive,
-            variant_tier: VariantTier::None,
-        },
-        TeamSlot {
-            slot_index: 1,
-            species: Some("Pidove".into()),
-            nickname: None,
-            level: 15,
-            hp_current: 30,
-            hp_max: 38,
-            status: SlotStatus::Alive,
-            variant_tier: VariantTier::Dewkissed,
-        },
-        TeamSlot {
-            slot_index: 2,
-            species: Some("Sandile".into()),
-            nickname: Some("Crunch".into()),
-            level: 16,
-            hp_current: 0,
-            hp_max: 40,
-            status: SlotStatus::Dead,
-            variant_tier: VariantTier::None,
-        },
-        TeamSlot {
-            slot_index: 3,
-            species: Some("Timburr".into()),
-            nickname: None,
-            level: 14,
-            hp_current: 36,
-            hp_max: 44,
-            status: SlotStatus::Alive,
-            variant_tier: VariantTier::Stormborn,
-        },
-        TeamSlot {
-            slot_index: 4,
-            species: Some("Zorua".into()),
-            nickname: Some("Whisper".into()),
-            level: 13,
-            hp_current: 29,
-            hp_max: 34,
-            status: SlotStatus::Alive,
-            variant_tier: VariantTier::Eclipsed,
-        },
-        TeamSlot {
-            slot_index: 5,
-            species: None,
-            nickname: None,
-            level: 0,
-            hp_current: 0,
-            hp_max: 0,
-            status: SlotStatus::Empty,
-            variant_tier: VariantTier::None,
-        },
-    ]
-}
-
-pub fn seed_rules() -> ActiveRules {
-    ActiveRules {
-        drafted_cards: vec![
-            Card {
-                id: "re-roll".into(),
-                name: "Re-roll".into(),
-                description: "Re-roll your next encounter".into(),
-                rarity: CardRarity::Common,
-                kind: CardKind::Blessing,
-            },
-            Card {
-                id: "overgrown".into(),
-                name: "Overgrown".into(),
-                description: "Wild Pokemon are +3 levels".into(),
-                rarity: CardRarity::Rare,
-                kind: CardKind::Curse,
-            },
-        ],
-        level_cap: 22,
-        strikes: 1,
-    }
-}
-
-pub fn seed_area() -> AreaState {
-    AreaState {
-        area_name: "Pinwheel Forest".into(),
-        encounter_used: false,
-        active_event: Some(RouteEvent {
-            name: "Haunted grass".into(),
-            description: "Variant odds x3, wild Pokemon are +5 levels".into(),
-        }),
-    }
-}
-
-pub fn seed_log() -> Vec<LogEntry> {
-    vec![
-        LogEntry {
-            timestamp: now_iso(),
-            message: "Entered Pinwheel Forest.".into(),
-            kind: LogKind::Info,
-        },
-        LogEntry {
-            timestamp: now_iso(),
-            message: "Sandile fainted against a wild Scraggy.".into(),
-            kind: LogKind::Death,
-        },
-        LogEntry {
-            timestamp: now_iso(),
-            message: "Caught a Dewkissed Pidove!".into(),
-            kind: LogKind::Catch,
-        },
-        LogEntry {
-            timestamp: now_iso(),
-            message: "Defeated Burgh. Badge #3 earned.".into(),
-            kind: LogKind::Badge,
-        },
-    ]
-}
-
-pub fn seed_vault() -> VaultData {
-    VaultData {
-        variants_found: vec![
-            VariantFound {
-                tier: VariantTier::Dewkissed,
-                species: "Pidove".into(),
-                found_at: now_iso(),
-            },
-            VariantFound {
-                tier: VariantTier::Stormborn,
-                species: "Timburr".into(),
-                found_at: now_iso(),
-            },
-            VariantFound {
-                tier: VariantTier::Eclipsed,
-                species: "Zorua".into(),
-                found_at: now_iso(),
-            },
-        ],
-        run_cards: vec![
-            VaultCard { run_number: 40, bordered: VaultCardBorder::Normal },
-            VaultCard { run_number: 41, bordered: VaultCardBorder::Cracked },
-        ],
-        unlocks: vec![
-            Unlock { id: "revive-token".into(), name: "Revive Token".into(), cost: 100, unlocked: true },
-            Unlock { id: "starter-reroll".into(), name: "Starter Re-roll".into(), cost: 150, unlocked: true },
-            Unlock { id: "route-peek".into(), name: "Route Peek".into(), cost: 250, unlocked: false },
-            Unlock { id: "golden-ticket".into(), name: "Golden Ticket".into(), cost: 500, unlocked: false },
-            Unlock { id: "void-ward".into(), name: "Void Ward".into(), cost: 1000, unlocked: false },
-        ],
-        records: Records {
-            rarest_find: "Eclipsed Zorua (1 in 5,000)".into(),
-            luckiest_run: "Run #37 - 2 variants before the first badge".into(),
-            longest_dry_streak: "58 encounters without a variant (Run #39)".into(),
-        },
-    }
-}
-
 /// Shared mutable bits the debug commands need beyond `AppState`'s snapshot data:
 /// the draft offer currently on the table (so `pick_draft_card` can validate its
 /// pick), and whether a golden run is in effect (drives the 4-card golden draft).
@@ -273,24 +99,6 @@ fn push_log(app: &AppHandle, state: &AppState, entry: LogEntry) {
     }
     drop(log);
     let _ = app.emit("log:append", entry);
-}
-
-/// Starts the once-per-second `run:update` ticker. Called once from `setup`.
-pub fn start_driver(app: AppHandle) {
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_secs(1));
-        let state = app.state::<AppState>();
-        let mut run = state.run.lock().unwrap();
-        run.timer_seconds += 1;
-        // Trickle a little currency in, like passive run progress.
-        if run.timer_seconds % 7 == 0 {
-            let mut rng = rand::rng();
-            run.currency += rng.random_range(1..=5);
-        }
-        let snapshot = run.clone();
-        drop(run);
-        let _ = app.emit("run:update", snapshot);
-    });
 }
 
 fn weighted_tier(rng: &mut impl Rng) -> VariantTier {

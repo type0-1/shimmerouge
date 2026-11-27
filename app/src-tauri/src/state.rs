@@ -2,10 +2,13 @@ use std::sync::Mutex;
 
 use crate::types::*;
 
-/// Everything the mock driver and the IPC commands read/write.
-/// This stands in for the real rules-engine state that will eventually be
-/// populated by the memory bridge; for now it's seeded with fake data and
-/// mutated by the mock driver's timer tick + debug commands.
+/// Everything the IPC commands read/write. `team` is kept live by
+/// `live_driver`'s RetroArch polling. The rest (rules/area/log/vault) has no
+/// real data source yet - no rules engine, badge/area detection, or vault
+/// persistence exists - so it starts genuinely empty rather than seeded with
+/// placeholder narrative. The `debug_*` commands (see `commands.rs`,
+/// `mock.rs`) can still mutate any of this on demand to preview UI moments
+/// the real systems don't produce yet.
 pub struct AppState {
     pub run: Mutex<RunState>,
     pub team: Mutex<Vec<TeamSlot>>,
@@ -18,15 +21,50 @@ pub struct AppState {
 
 pub const LOG_CAP: usize = 200;
 
+fn empty_team() -> Vec<TeamSlot> {
+    (0..6u8)
+        .map(|slot_index| TeamSlot {
+            slot_index,
+            species: None,
+            nickname: None,
+            level: 0,
+            hp_current: 0,
+            hp_max: 0,
+            status: SlotStatus::Empty,
+            variant_tier: VariantTier::None,
+        })
+        .collect()
+}
+
 impl Default for AppState {
     fn default() -> Self {
         AppState {
-            run: Mutex::new(crate::mock::seed_run_state()),
-            team: Mutex::new(crate::mock::seed_team()),
-            rules: Mutex::new(crate::mock::seed_rules()),
-            area: Mutex::new(crate::mock::seed_area()),
-            log: Mutex::new(crate::mock::seed_log()),
-            vault: Mutex::new(crate::mock::seed_vault()),
+            run: Mutex::new(RunState {
+                run_number: 1,
+                mode: RunMode::Classic,
+                heat_level: 1,
+                timer_seconds: 0,
+                currency: 0,
+                is_golden_run: false,
+            }),
+            team: Mutex::new(empty_team()),
+            rules: Mutex::new(ActiveRules { drafted_cards: vec![], level_cap: 0, strikes: 0 }),
+            area: Mutex::new(AreaState {
+                area_name: "Unknown".into(),
+                encounter_used: false,
+                active_event: None,
+            }),
+            log: Mutex::new(vec![]),
+            vault: Mutex::new(VaultData {
+                variants_found: vec![],
+                run_cards: vec![],
+                unlocks: vec![],
+                records: Records {
+                    rarest_find: "—".into(),
+                    luckiest_run: "—".into(),
+                    longest_dry_streak: "—".into(),
+                },
+            }),
         }
     }
 }
