@@ -52,6 +52,7 @@ interface RunState {
   timerSeconds: number;
   currency: number;
   isGoldenRun: boolean;
+  connected: boolean; // true iff the live bridge can currently reach RetroArch + the game; timerSeconds only advances while true
 }
 
 interface TeamSlot {

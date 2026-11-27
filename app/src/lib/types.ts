@@ -17,6 +17,9 @@ export interface RunState {
   timerSeconds: number;
   currency: number;
   isGoldenRun: boolean;
+  /** Whether the live memory bridge can currently reach RetroArch + the
+   * running game. `timerSeconds` only advances while this is true. */
+  connected: boolean;
 }
 
 export interface TeamSlot {

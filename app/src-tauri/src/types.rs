@@ -63,6 +63,9 @@ pub struct RunState {
     pub timer_seconds: u64,
     pub currency: u64,
     pub is_golden_run: bool,
+    /// Whether the live memory bridge can currently reach RetroArch + the
+    /// running game. `timer_seconds` only advances while this is true.
+    pub connected: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

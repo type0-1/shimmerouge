@@ -46,6 +46,7 @@ impl Default for AppState {
                 timer_seconds: 0,
                 currency: 0,
                 is_golden_run: false,
+                connected: false,
             }),
             team: Mutex::new(empty_team()),
             rules: Mutex::new(ActiveRules { drafted_cards: vec![], level_cap: 0, strikes: 0 }),

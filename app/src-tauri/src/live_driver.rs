@@ -1,7 +1,12 @@
 //! Replaces the mock ticker with real reads from a running RetroArch +
-//! melonDS session. Ticks once a second: always advances the run timer (a
-//! genuine elapsed-time clock, not fabricated), and attempts a live party
-//! read via `retroarch_bridge` + `white2_addresses` + `gen5_party`.
+//! melonDS session. Ticks once a second and attempts a live party read via
+//! `retroarch_bridge` + `white2_addresses` + `gen5_party`.
+//!
+//! The run timer only advances while a live read actually succeeds - a
+//! stopped clock would be ambiguous ("is this frozen because nothing's
+//! playing, or because something broke?"), so `RunState.connected` is
+//! emitted every tick regardless, letting the UI show "waiting for game"
+//! instead of a timer that silently does nothing.
 //!
 //! If RetroArch isn't running or isn't reachable, the read simply fails for
 //! that tick and the previous team state is left alone - no flicker to an
@@ -25,13 +30,19 @@ pub fn start_driver(app: AppHandle) {
         std::thread::sleep(std::time::Duration::from_secs(1));
 
         let state = app.state::<AppState>();
+        let team = read_live_team();
+        let connected = team.is_some();
+
         let mut run = state.run.lock().unwrap();
-        run.timer_seconds += 1;
+        run.connected = connected;
+        if connected {
+            run.timer_seconds += 1;
+        }
         let run_snapshot = run.clone();
         drop(run);
         let _ = app.emit("run:update", run_snapshot);
 
-        if let Some(team) = read_live_team() {
+        if let Some(team) = team {
             *state.team.lock().unwrap() = team.clone();
             let _ = app.emit("team:update", team);
         }

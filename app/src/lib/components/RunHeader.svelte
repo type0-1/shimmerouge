@@ -20,6 +20,10 @@
     <div class="row-1">
       <span class="run-number">Run #{run.runNumber}</span>
       <span class="mode">{modeLabel[run.mode] ?? run.mode}</span>
+      <span class="conn" class:live={run.connected} title={run.connected ? "Connected to RetroArch" : "Waiting for RetroArch + White 2..."}>
+        <span class="conn-dot"></span>
+        {run.connected ? "Live" : "Waiting for game"}
+      </span>
       {#if run.isGoldenRun}<span class="golden-badge">✦ Golden Run</span>{/if}
     </div>
     <div class="row-2">
@@ -94,6 +98,32 @@
     border: 1px solid var(--border);
     border-radius: 999px;
     padding: 1px 8px;
+  }
+
+  .conn {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 9px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--text-2);
+  }
+
+  .conn-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: #ff5d7a;
+  }
+
+  .conn.live {
+    color: #6fe08a;
+  }
+
+  .conn.live .conn-dot {
+    background: #6fe08a;
+    box-shadow: 0 0 4px #6fe08a;
   }
 
   .golden-badge {
