@@ -1,0 +1,24 @@
+[package]
+name = "melonds-sys"
+version = "0.1.0"
+edition = "2024"
+description = "Minimal headless embedding of the melonDS NDS core, with pointer-level access to GPU palette/OAM/VRAM state."
+publish = false
+# melonDS is GPLv3; anything linking this crate inherits that.
+license = "GPL-3.0-or-later"
+links = "melonds_core"
+
+[lib]
+name = "melonds_sys"
+
+[features]
+default = ["jit"]
+# Ask melonDS to build its ARM recompiler. It is force-disabled by upstream on
+# x86_64 macOS and on hosts that are neither x86_64 nor ARM64, so this is a
+# request, not a guarantee -- build.rs reads back what CMake actually resolved
+# and configures the shim's ABI defines to match.
+jit = []
+
+[build-dependencies]
+cc = "1"
+cmake = "0.1"
