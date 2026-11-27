@@ -67,16 +67,23 @@ fn read_live_team() -> Option<Vec<TeamSlot>> {
         };
 
         team.push(match decoded {
-            Some(mon) => TeamSlot {
-                slot_index: slot as u8,
-                species: Some(mon.species.to_string()),
-                nickname: None, // Gen 5's custom text encoding isn't decoded yet.
-                level: mon.level as u32,
-                hp_current: mon.hp_current as i32,
-                hp_max: mon.hp_max as i32,
-                status: if mon.hp_current == 0 { SlotStatus::Dead } else { SlotStatus::Alive },
-                variant_tier: VariantTier::None, // No real variant system yet.
-            },
+            Some(mon) => {
+                // HP isn't located yet (see gen5_party.rs) - show 0/0 rather
+                // than a guess, but don't let that masquerade as "fainted":
+                // we know this Pokemon exists and has a level, that's enough
+                // to call it Alive until HP is found.
+                let (hp_current, hp_max) = mon.hp.unwrap_or((0, 0));
+                TeamSlot {
+                    slot_index: slot as u8,
+                    species: Some(mon.species.to_string()),
+                    nickname: None, // Gen 5's custom text encoding isn't decoded yet.
+                    level: mon.level as u32,
+                    hp_current: hp_current as i32,
+                    hp_max: hp_max as i32,
+                    status: SlotStatus::Alive,
+                    variant_tier: VariantTier::None, // No real variant system yet.
+                }
+            }
             None => TeamSlot {
                 slot_index: slot as u8,
                 species: None,

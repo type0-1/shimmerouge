@@ -44,8 +44,10 @@ fn main() {
         match client.read_core_memory(slot_addr, PARTY_SLOT_STRIDE) {
             Ok(raw) => match decrypt_party_pokemon(&raw) {
                 Some(mon) => println!(
-                    "  slot {slot} @ {slot_addr:#x}: species={} level={} hp={}/{}",
-                    mon.species, mon.level, mon.hp_current, mon.hp_max
+                    "  slot {slot} @ {slot_addr:#x}: species={} level={} hp={}",
+                    mon.species,
+                    mon.level,
+                    mon.hp.map(|(c, m)| format!("{c}/{m}")).unwrap_or_else(|| "unknown".into())
                 ),
                 None => println!("  slot {slot} @ {slot_addr:#x}: empty"),
             },

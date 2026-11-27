@@ -1,22 +1,24 @@
-//! Decryption for Generation 4/5 party Pokémon data (White 2 reuses the same
-//! encrypted-block scheme as Gen 4, but a smaller party struct - Gen 5 dropped
-//! some Gen 4 party-only fields). Struct size and field offsets below are
-//! cross-confirmed against PKHeX (`PK5.cs`/`PokeCrypto.cs`, the de-facto
-//! reference implementation) by a live pointer-hunting pass against this
-//! project's actual White 2 ROM - see project memory for the party base
-//! address (`0x0221E42C`) this is meant to be read from. Not yet validated
-//! against a real decrypted party (no save file with an active party existed
-//! during that research pass) - only the address math and struct size/offsets
-//! are confirmed, not actual field *values*.
+//! Decryption for Generation 4/5 party Pokémon data. White 2's *live* in-RAM
+//! struct does NOT match the save-file layout PKHeX documents (PK5.cs/
+//! PokeCrypto.cs describe how the struct is *serialized to disk*, not how
+//! it's laid out while the game is running) - this was corrected empirically
+//! against a real live party (2026-11-27, a level 5 Snivy) after the
+//! save-file-derived offsets produced nonsense (level 219). Confirmed live:
+//! species AND level both live inside the shuffled/encrypted region, not in
+//! a separate unencrypted footer as Gen 4 docs describe. HP/stats haven't
+//! been located yet - see project memory for the ongoing investigation.
 //!
-//! Layout of the 220-byte (0xDC) Gen 5 party-only structure:
+//! Layout of the 220-byte (0xDC) Gen 5 live party structure:
 //!   0x00..0x04  Personality Value (PID, u32 LE)
 //!   0x04..0x06  unused/padding
 //!   0x06..0x08  Checksum (u16 LE) - seeds the block decryption
-//!   0x08..0x88  4 encrypted blocks of 32 bytes (A/B/C/D), physically stored
-//!               in an order permuted by `(PID >> 0xD) % 24`
-//!   0x88..0xDC  Unencrypted party-only stats (status, level, current/max HP,
-//!               stats, held mail, ribbons) - offsets below match PKHeX.
+//!   0x08..0x88  4 encrypted blocks of 32 bytes, physically stored in an
+//!               order permuted by `(PID >> 0xD) % 24`. After un-shuffling:
+//!                 logical block 0, offset 0x00: species (u16 LE)
+//!                 logical block 3, offset 0x1C: level (u8)
+//!   0x88..0xDC  Still unidentified - empirically NOT a clean plaintext
+//!               footer (looked like more encrypted noise in the live
+//!               sample), so not read by this module yet.
 
 const ENCRYPTED_LEN: usize = 128; // 4 blocks x 32 bytes
 const PARTY_LEN: usize = 0xDC; // 220 bytes - PKHeX's SIZE_5PARTY
@@ -37,8 +39,9 @@ const BLOCK_ORDER: [[u8; 4]; 24] = [
 pub struct PartyPokemon {
     pub species: u16,
     pub level: u8,
-    pub hp_current: u16,
-    pub hp_max: u16,
+    /// Not yet located - see module docs. `None` rather than a guessed
+    /// number, so callers don't mistake a placeholder for a real reading.
+    pub hp: Option<(u16, u16)>,
 }
 
 /// Decrypts the checksum-seeded XOR keystream over a 128-byte encrypted
@@ -85,19 +88,13 @@ pub fn decrypt_party_pokemon(raw: &[u8]) -> Option<PartyPokemon> {
     decrypt_blocks(checksum, &mut encrypted);
     let blocks = unshuffle_blocks(pid, &encrypted);
 
-    let species = u16::from_le_bytes([blocks[0][0], blocks[0][1]]); // Growth block, offset 0x00
+    let species = u16::from_le_bytes([blocks[0][0], blocks[0][1]]); // logical block 0, offset 0x00
     if pid == 0 && species == 0 {
         return None; // empty party slot
     }
+    let level = blocks[3][0x1C]; // logical block 3, offset 0x1C - empirically confirmed live
 
-    // Unencrypted party-only footer, starting at 0x88 (status 0x88, level
-    // 0x8C, current/max HP 0x8E/0x90) - cross-confirmed against PKHeX.
-    let footer = &raw[0x88..PARTY_LEN];
-    let level = footer[0x8C - 0x88];
-    let hp_current = u16::from_le_bytes([footer[0x8E - 0x88], footer[0x8F - 0x88]]);
-    let hp_max = u16::from_le_bytes([footer[0x90 - 0x88], footer[0x91 - 0x88]]);
-
-    Some(PartyPokemon { species, level, hp_current, hp_max })
+    Some(PartyPokemon { species, level, hp: None })
 }
 
 #[cfg(test)]
@@ -147,5 +144,33 @@ mod tests {
     #[test]
     fn wrong_length_returns_none() {
         assert_eq!(decrypt_party_pokemon(&[0u8; 10]), None);
+    }
+
+    #[test]
+    fn decodes_a_real_captured_party_slot() {
+        // Raw bytes captured live (2026-11-27) from White 2's actual party
+        // RAM at 0x0221E42C: a level 5 Snivy, nicknamed "Snivy", OT "SAM".
+        // This is ground truth, not a synthetic fixture - if this test ever
+        // breaks, the decoder broke, not the data.
+        #[rustfmt::skip]
+        let raw: [u8; PARTY_LEN] = [
+            0x99, 0x21, 0xa4, 0xb2, 0x00, 0x00, 0x5b, 0x2e, 0x7a, 0x02, 0x0a, 0x51, 0xa3, 0x52, 0x71, 0xea,
+            0x16, 0x4b, 0xee, 0xc9, 0xe2, 0x31, 0xd1, 0x2b, 0xcb, 0x98, 0x3f, 0x07, 0xd9, 0x16, 0xa0, 0x27,
+            0xc3, 0x81, 0xc5, 0xfa, 0x99, 0x50, 0x79, 0xa9, 0x83, 0xdc, 0x97, 0x3a, 0xb3, 0x4d, 0xb3, 0x44,
+            0x15, 0xab, 0x7f, 0xf9, 0x78, 0xf6, 0x9d, 0x4d, 0xdb, 0x13, 0x05, 0xd4, 0x9e, 0x91, 0x8e, 0xf1,
+            0xda, 0xea, 0x85, 0x3e, 0x66, 0xe4, 0x3a, 0xde, 0x24, 0x71, 0x46, 0x49, 0x4c, 0x31, 0xb9, 0xf5,
+            0xa6, 0x28, 0xf7, 0x50, 0x2f, 0xb7, 0x1f, 0x73, 0x7e, 0x79, 0xb1, 0xa8, 0x22, 0x80, 0x07, 0xe4,
+            0x66, 0x26, 0x27, 0x6d, 0xc5, 0x56, 0x70, 0x1a, 0x6e, 0x57, 0x30, 0x7c, 0xaf, 0x18, 0xfa, 0xdb,
+            0xe4, 0xe4, 0xe3, 0x1c, 0xac, 0xb6, 0x24, 0xcf, 0xe1, 0x18, 0xdf, 0xcb, 0x93, 0xeb, 0xa9, 0x25,
+            0x46, 0x76, 0x10, 0x81, 0xa8, 0x26, 0x88, 0xbf, 0x75, 0xe7, 0xd8, 0x1f, 0xdb, 0x10, 0xcb, 0x82,
+            0x19, 0xdd, 0x51, 0x66, 0x81, 0xfb, 0x57, 0x20, 0xe3, 0x72, 0x1f, 0x51, 0xb2, 0x27, 0xf8, 0xfb,
+            0xde, 0x1a, 0x23, 0x96, 0xf1, 0xa4, 0x48, 0x7f, 0xcb, 0xc1, 0xc1, 0x5a, 0x70, 0x2a, 0x96, 0x72,
+            0xd1, 0x9f, 0x5a, 0xfe, 0x3d, 0x14, 0x31, 0x3f, 0xff, 0x9a, 0x5b, 0xf1, 0xe4, 0xb6, 0x15, 0xc0,
+            0x38, 0x61, 0xaf, 0x78, 0x90, 0x32, 0xee, 0xc1, 0x6e, 0xcb, 0x16, 0xba, 0x3d, 0x45, 0xaf, 0x50,
+            0x26, 0x56, 0x8b, 0xd6, 0x43, 0x46, 0x40, 0x32, 0x23, 0xd4, 0x87, 0xc0,
+        ];
+        let mon = decrypt_party_pokemon(&raw).expect("should decode a real Pokemon");
+        assert_eq!(mon.species, 495, "495 is Snivy's national dex number");
+        assert_eq!(mon.level, 5);
     }
 }
