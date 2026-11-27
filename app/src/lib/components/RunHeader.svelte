@@ -1,0 +1,140 @@
+<script lang="ts">
+  import type { RunState } from "$lib/types";
+
+  let { run }: { run: RunState | null } = $props();
+
+  function formatTimer(totalSeconds: number): string {
+    const h = Math.floor(totalSeconds / 3600);
+    const m = Math.floor((totalSeconds % 3600) / 60);
+    const s = totalSeconds % 60;
+    const pad = (n: number) => n.toString().padStart(2, "0");
+    return h > 0 ? `${h}:${pad(m)}:${pad(s)}` : `${pad(m)}:${pad(s)}`;
+  }
+
+  const modeLabel: Record<string, string> = { classic: "Classic", chaos: "Chaos", custom: "Custom" };
+</script>
+
+{#if run}
+  <header class="header" class:golden={run.isGoldenRun}>
+    {#if run.isGoldenRun}<div class="golden-shimmer"></div>{/if}
+    <div class="row-1">
+      <span class="run-number">Run #{run.runNumber}</span>
+      <span class="mode">{modeLabel[run.mode] ?? run.mode}</span>
+      {#if run.isGoldenRun}<span class="golden-badge">✦ Golden Run</span>{/if}
+    </div>
+    <div class="row-2">
+      <span class="stat">
+        <span class="stat-label">Heat</span>
+        <span class="stat-value">{run.heatLevel}</span>
+      </span>
+      <span class="stat timer">
+        <span class="stat-label">Time</span>
+        <span class="stat-value mono">{formatTimer(run.timerSeconds)}</span>
+      </span>
+      <span class="stat">
+        <span class="stat-label">Currency</span>
+        <span class="stat-value">◆ {run.currency.toLocaleString()}</span>
+      </span>
+    </div>
+  </header>
+{/if}
+
+<style>
+  .header {
+    position: relative;
+    padding: 10px 14px;
+    background: var(--bg-1);
+    border-bottom: 1px solid var(--border);
+    overflow: hidden;
+    transition: background 0.6s ease;
+  }
+
+  .header.golden {
+    background: linear-gradient(135deg, #4a3a10, #7a5c14 40%, #4a3a10);
+  }
+
+  .golden-shimmer {
+    position: absolute;
+    inset: 0;
+    background: linear-gradient(
+      100deg,
+      transparent 20%,
+      rgba(255, 230, 160, 0.35) 45%,
+      transparent 70%
+    );
+    background-size: 220% 100%;
+    animation: shimmer-sweep 3.2s linear infinite;
+    pointer-events: none;
+  }
+
+  @keyframes shimmer-sweep {
+    from { background-position: 120% 0; }
+    to { background-position: -40% 0; }
+  }
+
+  .row-1 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-weight: 700;
+    font-size: 14px;
+    position: relative;
+    z-index: 1;
+  }
+
+  .run-number {
+    color: var(--text-0);
+  }
+
+  .mode {
+    font-size: 10px;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-2);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 1px 8px;
+  }
+
+  .golden-badge {
+    margin-left: auto;
+    font-size: 10px;
+    color: var(--gold);
+    font-weight: 700;
+    letter-spacing: 0.03em;
+  }
+
+  .row-2 {
+    display: flex;
+    gap: 16px;
+    margin-top: 6px;
+    position: relative;
+    z-index: 1;
+  }
+
+  .stat {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+  }
+
+  .stat-label {
+    font-size: 9px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    color: var(--text-2);
+  }
+
+  .header.golden .stat-label {
+    color: #e8d9ab;
+  }
+
+  .stat-value {
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .mono {
+    font-family: "SF Mono", ui-monospace, monospace;
+  }
+</style>
