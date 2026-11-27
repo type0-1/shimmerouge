@@ -236,6 +236,12 @@ impl PaletteRegion {
     pub const fn len(self) -> u32 {
         0x200
     }
+
+    /// Always `false` -- palette regions are a fixed hardware layout and are
+    /// never empty. Present only because clippy insists `len` has a partner.
+    pub const fn is_empty(self) -> bool {
+        false
+    }
 }
 
 /// A DS palette entry: 5 bits each of blue, green and red packed into a u16.

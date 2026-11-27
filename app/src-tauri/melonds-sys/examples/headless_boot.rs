@@ -175,7 +175,7 @@ fn main() {
         match emu.framebuffer_rgba(screen) {
             Ok(rgba) => {
                 let nonblack = rgba
-                    .chunks_exact(4)
+                    .as_chunks::<4>().0.iter()
                     .filter(|p| p[0] != 0 || p[1] != 0 || p[2] != 0)
                     .count();
                 println!(

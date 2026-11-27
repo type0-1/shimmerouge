@@ -70,7 +70,7 @@ fn advance_to_title(emu: &mut Emulator) -> bool {
 }
 
 fn count_magenta(rgba: &[u8]) -> usize {
-    rgba.chunks_exact(4)
+    rgba.as_chunks::<4>().0.iter()
         .filter(|p| {
             let (r, g, b) = (p[0] as i32, p[1] as i32, p[2] as i32);
             r > 128 && b > 128 && g < 64 && (r - b).abs() < 32
@@ -174,7 +174,7 @@ fn framebuffers_have_the_right_shape_and_survive_frames() {
 
         let rgba = emu.framebuffer_rgba(screen).expect("RGBA copy");
         assert_eq!(rgba.len(), melonds_sys::SCREEN_PIXELS * 4);
-        assert!(rgba.chunks_exact(4).all(|p| p[3] == 0xFF), "alpha must be opaque");
+        assert!(rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 0xFF), "alpha must be opaque");
     }
 }
 

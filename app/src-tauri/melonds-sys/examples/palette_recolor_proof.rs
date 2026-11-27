@@ -225,8 +225,10 @@ fn pct(n: usize, total: usize) -> f64 {
 }
 
 fn diff_pixels(a: &[u8], b: &[u8]) -> usize {
-    a.chunks_exact(4)
-        .zip(b.chunks_exact(4))
+    a.as_chunks::<4>()
+        .0
+        .iter()
+        .zip(b.as_chunks::<4>().0)
         .filter(|(x, y)| x[0..3] != y[0..3])
         .count()
 }
@@ -234,7 +236,7 @@ fn diff_pixels(a: &[u8], b: &[u8]) -> usize {
 /// Pixels that read as magenta regardless of exact brightness: red and blue
 /// both high and roughly equal, green near zero.
 fn count_magenta(rgba: &[u8]) -> usize {
-    rgba.chunks_exact(4)
+    rgba.as_chunks::<4>().0.iter()
         .filter(|p| {
             let (r, g, b) = (p[0] as i32, p[1] as i32, p[2] as i32);
             r > 128 && b > 128 && g < 64 && (r - b).abs() < 32
@@ -244,13 +246,12 @@ fn count_magenta(rgba: &[u8]) -> usize {
 
 fn dominant_color(rgba: &[u8]) -> ([u8; 3], usize) {
     let mut counts: std::collections::HashMap<[u8; 3], usize> = std::collections::HashMap::new();
-    for p in rgba.chunks_exact(4) {
+    for p in rgba.as_chunks::<4>().0 {
         *counts.entry([p[0], p[1], p[2]]).or_default() += 1;
     }
     counts
         .into_iter()
         .max_by_key(|(_, n)| *n)
-        .map(|(c, n)| (c, n))
         .unwrap_or(([0, 0, 0], 0))
 }
 
@@ -278,7 +279,7 @@ fn write_ppm(path: &std::path::Path, rgba: &[u8]) -> std::io::Result<()> {
         melonds_sys::MDS_SCREEN_WIDTH,
         melonds_sys::MDS_SCREEN_HEIGHT
     )?;
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         out.extend_from_slice(&px[0..3]);
     }
     std::fs::write(path, out)
