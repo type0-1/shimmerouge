@@ -3,6 +3,7 @@
   import { fly, fade } from "svelte/transition";
   import type { VariantReveal } from "$lib/types";
   import { tierInfo } from "$lib/tierInfo";
+  import SpeciesSprite from "./SpeciesSprite.svelte";
 
   let { reveal, onDismiss }: { reveal: VariantReveal; onDismiss: () => void } = $props();
 
@@ -40,6 +41,7 @@
 
   {#if phase === "card"}
     <div class="card {info.cssClass}" in:fly={{ y: 40, duration: 380, opacity: 0 }}>
+      <SpeciesSprite species={reveal.species} size={96} glowColor={info.color} />
       <div class="tier-name" style="color: {info.color}">{info.label}</div>
       <div class="odds">{reveal.odds}</div>
       <div class="species">{reveal.species}</div>

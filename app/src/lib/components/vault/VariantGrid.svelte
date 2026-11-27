@@ -2,6 +2,7 @@
   import { VARIANT_TIERS } from "$lib/types";
   import type { VaultData } from "$lib/types";
   import { tierInfo } from "$lib/tierInfo";
+  import SpeciesSprite from "../SpeciesSprite.svelte";
 
   let { data }: { data: VaultData } = $props();
 
@@ -26,7 +27,10 @@
         {#if found.length > 0}
           <div class="species-list">
             {#each found as f (f.species + f.foundAt)}
-              <div class="species">{f.species}</div>
+              <div class="species">
+                <SpeciesSprite species={f.species} size={20} glowColor={info.color} />
+                {f.species}
+              </div>
             {/each}
           </div>
           <div class="count">{found.length} found</div>
@@ -90,6 +94,9 @@
   }
 
   .species {
+    display: flex;
+    align-items: center;
+    gap: 5px;
     font-size: 11px;
     color: var(--text-0);
   }
