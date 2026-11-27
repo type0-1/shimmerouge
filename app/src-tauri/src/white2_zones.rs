@@ -21,11 +21,15 @@
 //!     game's first town. Cross-checked against NDS-Ironmon-Tracker-derived
 //!     research (an unrelated project's live B2W2 session) that recorded the
 //!     same id for the same place.
+//!   - 437 "Route 19": read live (2026-11-27) while the user reported
+//!     standing on "the route after Aspertia" - Route 19 is the only route
+//!     connected to Aspertia City in White 2 (leads to Floccesy Town).
 
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
-pub static ZONE_NAMES: LazyLock<HashMap<u16, &'static str>> = LazyLock::new(|| HashMap::from([(427u16, "Aspertia City")]));
+pub static ZONE_NAMES: LazyLock<HashMap<u16, &'static str>> =
+    LazyLock::new(|| HashMap::from([(427u16, "Aspertia City"), (437u16, "Route 19")]));
 
 /// The area name for a (current, parent) zone id pair: the current zone's
 /// name if known, else the parent's (e.g. an unnamed room inside a named
@@ -47,6 +51,7 @@ mod tests {
     #[test]
     fn known_zone_resolves_by_name() {
         assert_eq!(area_name(427, 427), "Aspertia City");
+        assert_eq!(area_name(437, 437), "Route 19");
     }
 
     #[test]
