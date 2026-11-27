@@ -3,9 +3,9 @@
 Status as of 2026-11-27: the embedded core **works**, the recolor mechanism is
 **proven end to end** against the real White 2 cartridge, and the core now runs
 as a **live, interactive emulator inside the Tauri app** — a dedicated thread
-at the DS's real frame rate, keyboard and touch input, and video in a window.
-Nothing in the existing RetroArch path (`retroarch_bridge.rs`,
-`live_driver.rs`, …) has been touched.
+at the DS's real frame rate, keyboard and touch input, and video in a window
+that has been seen rendering the game at 59.8 fps. Nothing in the existing
+RetroArch path (`retroarch_bridge.rs`, `live_driver.rs`, …) has been touched.
 
 This document records what was built, what was measured, and the shape of the
 remaining work. §§1–4 are the original crate; **§6 is the Emulator window**;
@@ -490,17 +490,30 @@ samples its own texture palettes in VRAM rather than `GPU::Palette`. It is a
 useful diagnostic — if a recolor ever "does nothing" to something on screen,
 3D rendering is the first thing to suspect.
 
-### 6.7 What is not verified
+### 6.7 The window, confirmed
 
-**The window's canvas has not been confirmed by eye.** The backend, the
-transport encoding and the command layer are all covered mechanically
-(`tests/emu_ipc.rs` drives the real `emu_*` commands through Tauri's mock IPC
-runtime, including the raw-body assertion), the app builds and launches
-without crashing, and the emulator autostarts and reports the game code. But
-every screenshot attempt hit the `custom-protocol` problem above, and the
-machine locked before a correctly-built binary could be captured. **Someone
-should open the Emulator window once and look at it.** If it is blank, check
-how the binary was built before suspecting anything else.
+Screenshotted and working. With
+`SHIMMEROGUE_AUTOSTART_EMU=1 SHIMMEROGUE_ROM=… ./app` (built with
+`--features tauri/custom-protocol`), the Emulator window shows the White 2
+title screen on the top half and Kyurem on the bottom, reporting **59.8 fps
+emulated / 60 frames drawn** in its status line, with the control strip,
+on-screen pad and key legend below. Successive captures show a different frame
+each time — the intro cinematic playing through to "PRESS START" — so the
+canvas is genuinely live and not a single decoded frame.
+
+That the emulated rate reads 59.8 while the canvas draws 60 is the expected
+beat between the DS's refresh and the display's; it is exactly the case the
+sequence number in §6.3 exists to make cheap.
+
+**One link in the chain is still unverified: the browser's `keydown` handler.**
+Everything on either side of it is covered — `tests/emu_ipc.rs` proves
+`emu_key` reaches the held-key state through real IPC, and
+`examples/embedded_emu_proof.rs` proves a key mask reaches the game — but the
+few lines of Svelte that turn a `KeyboardEvent` into that `invoke` were never
+exercised, because injecting synthetic keystrokes needs macOS accessibility
+permission that this environment does not have. **Press an arrow key in the
+window once** and the whole path is closed. If nothing happens, check that the
+window has focus and that `emu_held_keys` reports the key.
 
 ### 6.8 The original transport survey
 
@@ -553,8 +566,8 @@ to the user's cartridge dump, and silently adopting an existing RetroArch
 
 ## 7. Known gaps
 
-* **The Emulator window has not been seen rendering.** See §6.7. Highest
-  priority, and cheap: open it and look.
+* **The keyboard handler in the window is unexercised.** See §6.7. Cheap to
+  close: press an arrow key.
 * **No audio.** The SPU runs; nothing drains it. Needs `SPU::ReadOutput`
   exposed and a `cpal` sink.
 * **No savestates through the shim.** `NDS::DoSavestate` exists and is still
