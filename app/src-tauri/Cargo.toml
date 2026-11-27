@@ -22,6 +22,10 @@ tauri-build = { version = "2", features = [] }
 # eye, not only mechanically. Already in the tree as a tauri-build transitive
 # dependency, so this adds nothing to the dependency graph.
 png = "0.18"
+# `tauri::test`'s mock runtime, so the emu_* commands can be driven through
+# the real IPC machinery without a window. Dev-only: cargo does not unify
+# dev-dependency features into a plain `cargo build`.
+tauri = { version = "2", features = ["test"] }
 
 [dependencies]
 tauri = { version = "2", features = [] }

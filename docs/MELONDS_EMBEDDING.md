@@ -1,11 +1,15 @@
 # Embedding melonDS ("Option B")
 
-Status as of 2026-11-27: the embedded core **works** and the recolor mechanism
-is **proven end to end** against the real White 2 cartridge. Nothing in the
-existing RetroArch path (`retroarch_bridge.rs`, `live_driver.rs`, …) has been
-touched. This document records what was built, what was measured, and the
-recommended shape of the two large follow-ups: swapping `live_driver`'s data
-source, and getting video into the Tauri window.
+Status as of 2026-11-27: the embedded core **works**, the recolor mechanism is
+**proven end to end** against the real White 2 cartridge, and the core now runs
+as a **live, interactive emulator inside the Tauri app** — a dedicated thread
+at the DS's real frame rate, keyboard and touch input, and video in a window.
+Nothing in the existing RetroArch path (`retroarch_bridge.rs`,
+`live_driver.rs`, …) has been touched.
+
+This document records what was built, what was measured, and the shape of the
+remaining work. §§1–4 are the original crate; **§6 is the Emulator window**;
+§5 is the still-unstarted `live_driver` swap.
 
 ---
 
@@ -43,10 +47,12 @@ app/src-tauri/
 
 `melonds-sys` is a **standalone crate**, not a workspace member. That was
 deliberate: it means zero risk to the existing `app` crate's lockfile, target
-directory or Tauri build while this is still experimental. When integration
-starts, `app` can depend on it with a plain `path = "melonds-sys"` dependency —
-path dependencies do not require a workspace — and a workspace can be
-introduced later purely to share `target/` if build times warrant it.
+directory or Tauri build while this is still experimental. `app` now depends
+on it with a plain `path = "melonds-sys"` dependency — path dependencies do
+not require a workspace — and a workspace could still be introduced later
+purely to share `target/` if build times warrant it. (They might: `app` and
+`melonds-sys` currently each build melonDS's `core` into their own `OUT_DIR`,
+so the CMake build runs twice. Each is cached after the first run.)
 
 ### Build decisions worth not re-deriving
 
@@ -132,13 +138,17 @@ Two measurement traps, both hit and both worth remembering:
   argument.
 
 The 0-bytes-per-frame palette churn is encouraging but was measured at the
-title screen, which is static. **Re-measure during an actual wild battle**
-before designing the reapply cadence — that number decides whether a recolor
-can be written once per encounter or has to be rewritten every frame.
+title screen, which is static. It has since been re-measured at the main menu,
+also over 120 frames, also **0 bytes/frame**. It has still **not** been
+measured during an actual wild battle, which is the case that decides whether
+a recolor can be written once per encounter or has to be rewritten every
+frame. See §8 for the tool that answers this and why it is still open.
 
 ---
 
 ## 4. Running it
+
+### The crate on its own
 
 ```bash
 git submodule update --init app/src-tauri/melonDS
@@ -153,11 +163,42 @@ SHIMMEROGUE_DUMP_DIR=/tmp/frames cargo run --release --example palette_recolor_p
 cargo test --release --test rom_integration -- --nocapture
 ```
 
-Always use `--release`; a debug-profile emulator is roughly an order of
-magnitude slower. No example or test ever configures a save path, so the ROM's
-directory is never written to. The repo `.gitignore` additionally refuses
-`*.nds`, `*.sav`, `*.dsv`, BIOS and firmware images from anywhere in the tree,
-including inside the submodule's working directory.
+### The embedded emulator inside the app
+
+```bash
+cd app/src-tauri
+
+cargo test --lib                 # includes the embedded/* unit tests
+cargo test --test emu_ipc        # the emu_* commands through Tauri's mock IPC
+
+export SHIMMEROGUE_ROM="/path/to/White 2.nds"
+cargo run --release --example embedded_emu_proof
+SHIMMEROGUE_DUMP_DIR=/tmp/emu cargo run --release --example embedded_emu_proof
+```
+
+### The actual window
+
+```bash
+cd app
+npm install
+npm run tauri dev                # or: npm run tauri build
+
+# open the Emulator window at startup and boot $SHIMMEROGUE_ROM into it
+SHIMMEROGUE_AUTOSTART_EMU=1 SHIMMEROGUE_ROM="…/White 2.nds" npm run tauri dev
+```
+
+**Do not launch a bare `cargo build --release` binary and expect a UI** — it
+will show a blank white window, because Tauri only embeds `frontendDist` when
+the `custom-protocol` feature is on. See §6.4. If you must drive cargo
+directly: `cargo build --release --features tauri/custom-protocol`, after
+`npm run build`.
+
+Always use `--release` for anything that emulates; a debug-profile emulator is
+roughly an order of magnitude slower. No example or test ever configures a
+save path, and `emu_start` never defaults one, so the ROM's directory is never
+written to. The repo `.gitignore` additionally refuses `*.nds`, `*.sav`,
+`*.dsv`, BIOS and firmware images from anywhere in the tree, including inside
+the submodule's working directory.
 
 ---
 
@@ -190,31 +231,28 @@ embedded emulator, make `read_live_team` / `read_live_area` /
 are source-agnostic. Keep both implementations: RetroArch remains useful as a
 fallback and as a cross-check while the embedded path is bedding in.
 
-### 5.2 Threading and ownership
+### 5.2 Threading and ownership — **this part is now built**
 
-The embedded core must live on **one dedicated thread** that owns the
-`Emulator` and nothing else. `Emulator` is `Send` but deliberately not `Sync`:
-melonDS stamps its `thread_local NDS* Current` at the top of every `RunFrame`,
-so frames may be driven from a thread other than the constructing one, but two
-threads must never touch one instance at once.
+The emulator thread described here exists: see **§6.1** for what was actually
+implemented and measured. `EmuRunner::read_main_ram(addr, len)` already takes
+ARM9 addresses and is the method a `MemorySource` impl would forward to, so
+the remaining work really is just the trait and making the three read paths
+generic over it.
 
-The recommended structure:
+Two notes for whoever does that:
 
-* An emulator thread runs a fixed-cadence loop at the DS's real refresh rate
-  (**59.8261 Hz**, not 60 — drifting against that is audible and visible).
-  Each iteration: drain pending commands, apply pending palette overrides,
-  `run_frame()`, publish the framebuffer.
-* Commands (load ROM, set keys, read memory, write palette, savestate) arrive
-  over an `mpsc` channel. Memory *reads* need a reply, so either use a
-  request/response channel with a `oneshot`-style reply sender, or — simpler —
-  publish a snapshot of the small regions `live_driver` cares about into an
-  `Arc<Mutex<…>>` once per frame and let the Tauri side read that. Given the
-  driver only polls once a second and reads a few hundred bytes, the snapshot
-  approach is cheaper and avoids a round-trip stall on the emulator thread.
+* The original sketch suggested publishing a per-frame **snapshot** of the
+  regions `live_driver` cares about instead of doing request/response, to
+  avoid stalling the emulator thread. The built runner does request/response
+  (`EmuCommand::ReadMainRam` with a reply channel, bounded by a timeout so a
+  wedged thread can never hang a Tauri handler). At one poll per second for a
+  few hundred bytes this is not measurable. Switch to snapshots only if the
+  polling rate rises a lot.
 * `live_driver` keeps its one-second tick, keeps `RunState.connected`, and
   keeps the "if the read fails, leave the previous team alone" behaviour.
   "Connected" simply becomes "the emulator thread has a ROM loaded and is
-  running" instead of "RetroArch answered".
+  running" instead of "RetroArch answered" — which `EmuStatus.romLoaded` and
+  `EmuStatus.alive` already report.
 
 ### 5.3 What changes for the user
 
@@ -223,9 +261,8 @@ and Shimmerogue watches. With the embedded core, **the app becomes the
 emulator** — the user plays inside our window, with our input handling, against
 our save file. That is a real product decision, not an implementation detail:
 
-* **Input.** We need a key mapping layer and probably gamepad support.
-  `mds_set_key_mask` takes a friendly "set bit = held" mask; the DS's
-  active-low convention is handled inside the shim.
+* **Input.** Built — see §6.2. Keyboard and touch work; gamepad support does
+  not exist yet, but `input::key_for_button_name` is the seam for it.
 * **Saves.** `mds_load_rom` takes a save path; the shim loads it as initial
   SRAM and writes it back on `flush_save`. Existing RetroArch/melonDS `.sav`
   files are raw save images and should load directly, but **verify this against
@@ -276,23 +313,204 @@ real battle on screen:
 
 ---
 
-## 6. Getting video into the Tauri window
 
-Four options, in rough order of how much they cost to build:
+## 6. The Emulator window (built)
 
-**(a) Per-frame bytes over Tauri IPC → `<canvas>`.** The emulator thread
-publishes the latest RGBA frame into a shared buffer; the frontend calls a
-Tauri command on `requestAnimationFrame` and draws the returned bytes with
-`ImageData` + `putImageData`. Tauri v2 can return raw binary from a command
-(`tauri::ipc::Response`), which avoids base64. Two screens at 256×192 RGBA is
-384KB per frame, ~23MB/s at 60fps. That is a lot to push through IPC but is
-likely survivable, and it is by far the fastest thing to get working.
+The game now runs inside the app: `app/src-tauri/src/embedded/` plus an
+Emulator window in the existing SvelteKit bundle. Open it from the main
+panel's **🎮 Emulator** button, or set `SHIMMEROGUE_AUTOSTART_EMU=1` to have
+it open and boot `$SHIMMEROGUE_ROM` at startup.
+
+```
+app/src-tauri/src/embedded/
+  mod.rs        what this is and how it relates to the RetroArch path
+  input.rs      keyboard/button token -> DS key mask (pure, unit-tested)
+  runner.rs     the emulator thread, frame pacing, the framebuffer double buffer
+  commands.rs   the emu_* Tauri commands and the Emulator window
+app/src/lib/emu.ts                           typed client + frame decoding
+app/src/lib/components/emu/EmulatorView.svelte   the window itself
+app/src-tauri/examples/embedded_emu_proof.rs the end-to-end proof (needs a ROM)
+app/src-tauri/tests/emu_ipc.rs               the command layer, via mock IPC
+```
+
+### 6.1 The thread
+
+One dedicated OS thread owns the `Emulator` and nothing else, because
+`Emulator` is `Send` but not `Sync`. Its three input channels are split by
+what each actually needs:
+
+* **Mode knobs** (`paused`, `speed`) are atomics. "Go faster" has no ordering
+  requirement relative to anything else, so a channel round-trip would be
+  pure overhead.
+* **Ordered work** (load ROM, key mask, touch, memory reads, probe) goes over
+  an `mpsc` channel, because it *does* have to interleave with frames in a
+  defined order. A key mask that landed one frame late is a dropped input.
+* **The framebuffer** is published into a double buffer, swapped under a
+  mutex held just long enough for a `mem::swap`. Production never blocks on
+  presentation. After the swap the thread's scratch buffer holds the previous
+  frame's storage and is fully rewritten next frame, so there is **no
+  allocation per frame** — the naive `framebuffer_rgba()` path would have been
+  23MB/s of allocator churn.
+
+Pacing advances an **absolute monotonic deadline** rather than sleeping a
+fixed interval. macOS routinely overshoots `thread::sleep` by a millisecond or
+more; at 16.7ms per frame, sleeping `period` each time would accumulate that
+into a permanent several-percent slowdown. A stall longer than four frames
+resyncs the deadline instead of working off the debt, which otherwise turns
+one hitch into a fast-forward. Measured: **59.63–59.90 fps against a target of
+59.8261**, with every emulated frame published exactly once.
+
+When there is no ROM, or the thread is paused, it blocks on
+`recv_timeout(16ms)` rather than spinning — an idle Emulator window costs
+nothing.
+
+### 6.2 Input
+
+The shim already had it: `mds_set_key_mask` (which inverts to the console's
+active-low convention internally), `mds_touch_screen`, `mds_release_screen`.
+**No C++ changes were needed.** What was missing was the keyboard layer.
+
+The frontend sends raw `KeyboardEvent.code` strings and `input.rs` owns the
+translation, so the mapping is unit-testable without a browser and the bit
+layout lives in one place. Bindings follow melonDS's own frontend — the one
+people get wrong in both directions is that **A is the `X` key** (the
+right-hand DS face button) and B is `Z`:
+
+| DS | key | DS | key |
+| --- | --- | --- | --- |
+| D-pad | arrows | L / R | `Q` / `W` |
+| A / B | `X` / `Z` | Start | `Enter` |
+| X / Y | `S` / `A` | Select | `Backspace`, right `Shift` |
+
+Held keys are kept as *codes*, not as a folded mask. A webview that loses
+focus mid-press never delivers the `keyup`, and the DS would keep walking into
+a wall; with the codes retained, one `emu_clear_keys` on blur restores a
+known-good state and an auto-repeat `keydown` is idempotent. The window also
+offers an on-screen pad (same tokens, so both compose) and bottom-screen touch
+via pointer events.
+
+### 6.3 Video transport
+
+As recommended in the original survey below: **option (a), raw bytes over
+Tauri IPC into a `<canvas>`.** `emu_frame` returns a
+`tauri::ipc::Response::new(Vec<u8>)`, which Tauri delivers as
+`InvokeResponseBody::Raw` — a real binary body, no base64, arriving in JS as
+an `ArrayBuffer` that becomes an `ImageData` with no copy beyond the one
+`putImageData` needs anyway. Both screens are stacked into one 256×384 image
+so the frontend uploads once.
+
+One addition to the plan: a **sequence number**. `requestAnimationFrame` runs
+at the display's rate (60Hz, often 120) and beats against the DS's 59.8261Hz,
+so a steady fraction of polls land on a frame the page already has. The caller
+passes back the last sequence number it drew and those polls cost 16 bytes
+instead of 384KB. The wire format:
+
+```
+0..8    u64 LE  sequence number
+8..12   u32 LE  width   (256)
+12..16  u32 LE  height  (384)
+16..    RGBA8888, top screen then bottom — omitted when the caller is current
+```
+
+`tests/emu_ipc.rs` asserts the body really is `Raw` and not JSON. Getting that
+wrong would not fail to compile; it would quietly inflate every frame by an
+order of magnitude and show up only as a sluggish window.
+
+### 6.4 Two traps that cost real time
+
+**`cargo build --release` does not embed the frontend.** Tauri only compiles
+`frontendDist` into the binary when the `custom-protocol` Cargo feature is on,
+which `tauri build` passes and a plain `cargo build` does not. Without it the
+app loads `devUrl` (`http://localhost:1420`) instead — so with no dev server
+running you get a **blank white window**, and with a stale WebKit cache you
+get something worse: an *old* copy of the UI that looks like it works. Build
+the real thing with `npm run tauri build`, or
+`cargo build --release --features tauri/custom-protocol` when driving cargo
+directly.
+
+**The macOS deployment target has to match rustc's.** melonDS's
+`CMakeLists.txt` pins `CMAKE_OSX_DEPLOYMENT_TARGET` to 10.15. `ARMJIT.cpp`
+guards `pthread_jit_write_protect_np` with
+`__builtin_available(macOS 11.0, *)`; with a 10.15 minimum clang cannot fold
+that check and emits a call to `___isPlatformVersionAtLeast`, which lives in
+compiler-rt — a library rustc never links, because it passes `-nodefaultlibs`
+and substitutes its own `libcompiler_builtins`. The result is "Undefined
+symbols for architecture arm64" at the final link of any binary that pulls in
+the JIT, with nothing in the error mentioning deployment targets.
+`melonds-sys/build.rs` now raises the C++ minimum to rustc's own 11.0 (and
+honours `MACOSX_DEPLOYMENT_TARGET` if set), which lets the check fold. Nothing
+is lost: rustc was not going to emit a binary that ran on anything older.
+
+### 6.5 Palette overrides must restore what they overwrote
+
+`GPU::Palette` is ordinary memory, and the game's own churn is **zero bytes
+per frame** at the screens measured so far. So *ceasing* to write an override
+does not bring the picture back — the screen stays whatever colour it was
+painted until the game happens to write that palette again, which may be
+never. Both the whole-palette flood and the single-bank override now snapshot
+what they are about to paint over and write it back when cleared. The proof
+checks this the strict way: the restored bank is compared **byte for byte**,
+not just "no longer magenta".
+
+### 6.6 How it was verified
+
+`cargo run --release --example embedded_emu_proof` (with `$SHIMMEROGUE_ROM`
+set) goes after the things the original palette proof could not reach:
+
+| Check | Result |
+| --- | --- |
+| Thread runs continuously | 179–180 frames in 3.00s = **59.63–59.90 fps** vs 59.8261 target |
+| No dropped/duplicated frames | published count == emulated count |
+| Frames are alive, not frozen | 8 samples over 1s: 8 distinct sequence numbers, 3 distinct images |
+| Up-to-date caller is cheap | 16-byte reply vs 393,232 when behind |
+| **Input reaches the game** | see below |
+| Flood through the live loop | 0.0% → **100.0%** → 0.0% magenta on the top screen |
+| Single-bank override | reaches palette RAM; cleared restores the original 32 bytes exactly |
+
+The input check is a **differential experiment**, because a working renderer
+can fake everything else. Two instances boot the same ROM and step the same
+1800 frames; one is tapped with A/START, the other is given nothing. melonDS
+is deterministic, so any divergence can only have come from the input — and
+the two end on visibly different screens (1316 vs 36 distinct colours on the
+top screen) with different framebuffer digests. Booting **paused** is what
+makes this valid: `load_rom_paused` applies the pause on the emulator thread
+as part of handling the load, so neither instance slips in a few live frames
+before stepping starts and the frame counts stay identical.
+
+Frames are dumped as PNGs with `SHIMMEROGUE_DUMP_DIR=…`, which is how the
+output was checked by eye: the White 2 title screen renders correctly on the
+top screen with Kyurem on the bottom; flooding turns the 2D layers magenta;
+clearing it restores the frame exactly, with "PRESS START" having appeared in
+the meantime — the game kept running throughout.
+
+One incidental observation from that dump, worth knowing: **the flood left the
+Kyurem artwork untouched** while turning the title logo and the "Developed by
+GAME FREAK inc." sprites magenta. That artwork is 3D-engine output, which
+samples its own texture palettes in VRAM rather than `GPU::Palette`. It is a
+useful diagnostic — if a recolor ever "does nothing" to something on screen,
+3D rendering is the first thing to suspect.
+
+### 6.7 What is not verified
+
+**The window's canvas has not been confirmed by eye.** The backend, the
+transport encoding and the command layer are all covered mechanically
+(`tests/emu_ipc.rs` drives the real `emu_*` commands through Tauri's mock IPC
+runtime, including the raw-body assertion), the app builds and launches
+without crashing, and the emulator autostarts and reports the game code. But
+every screenshot attempt hit the `custom-protocol` problem above, and the
+machine locked before a correctly-built binary could be captured. **Someone
+should open the Emulator window once and look at it.** If it is blank, check
+how the binary was built before suspecting anything else.
+
+### 6.8 The original transport survey
+
+Kept because the reasoning still applies if (a) ever needs replacing:
 
 **(b) A custom URI protocol.** Register a protocol (e.g. `shimmer://frame`)
-that serves the current frame as raw bytes or a PNG/BMP. The webview fetches it
-like any resource, which keeps it off the IPC channel and lets the browser's
-image pipeline do the decoding. Slightly more setup than (a), meaningfully
-better behaved under load.
+that serves the current frame as raw bytes or a PNG/BMP. The webview fetches
+it like any resource, which keeps it off the IPC channel and lets the
+browser's image pipeline do the decoding. Slightly more setup than (a),
+meaningfully better behaved under load.
 
 **(c) A localhost WebSocket.** The emulator thread pushes frames; the frontend
 draws them as they arrive. Decouples frame production from the render loop and
@@ -300,48 +518,100 @@ gives natural backpressure. More moving parts, and an open port on the user's
 machine.
 
 **(d) A native surface composited behind/next to the webview.** Render the DS
-screens with `wgpu`/`softbuffer` into their own window or child surface and let
-the webview be a transparent overlay for the Shimmerogue UI. Best possible
+screens with `wgpu`/`softbuffer` into their own window or child surface and
+let the webview be a transparent overlay for the Shimmerogue UI. Best possible
 latency and zero per-frame copying, and it dodges the webview entirely — but
 it is the most platform-specific work, especially with Windows as a future
 target.
 
-**Recommendation: start with (a) to prove the loop, then move to (b)** once
-there is something to profile. Do not reach for (d) until there is measured
-evidence the webview path is the bottleneck; the DS's native resolution is
-small and modern webviews push far more pixels than this without complaint.
+Do not reach for (d) until there is measured evidence the webview path is the
+bottleneck; the DS's native resolution is small and modern webviews push far
+more pixels than this without complaint.
 
-Whichever transport is chosen, keep these on the emulator side:
+### 6.9 Command surface
 
-* **Decouple production from presentation.** The emulator thread should write
-  into a double or triple buffer and never block on the UI. Dropping a frame
-  when the UI is slow is correct; stalling emulation is not.
-* **Pace against 59.8261 Hz**, and resync to a monotonic clock rather than
-  accumulating `sleep` error. The 14× headroom means the loop will be idle most
-  of the time, which is exactly what you want.
-* **Use `mds_framebuffer` (borrowed `&[u32]`), not `framebuffer_rgba`, on the
-  hot path** if the transport can consume `0x00RRGGBB` directly — the RGBA copy
-  allocates and touches every pixel. (The byte layout was pinned down from
-  melonDS's own GL path, which samples the texture as RGBA and then swizzles
-  `.bgr`; `Framebuffer` holds `0x00RRGGBB`, i.e. bytes B,G,R,x on a
-  little-endian host.)
+| Command | Purpose |
+| --- | --- |
+| `open_emulator_window` | opens/focuses the Emulator window |
+| `emu_start` / `emu_stop` / `emu_status` | lifecycle; `emu_start` falls back to `$SHIMMEROGUE_ROM` |
+| `emu_default_rom_path` | prefills the window's ROM field |
+| `emu_frame(sinceSeq)` | the video transport (raw binary body) |
+| `emu_key(token, pressed)` / `emu_clear_keys` / `emu_held_keys` | input |
+| `emu_touch(x, y)` / `emu_release_touch` | bottom screen |
+| `emu_set_paused` / `emu_set_speed` / `emu_step` | run control; speed 0 = unlimited |
+| `emu_tap(token, hold, release, repeat)` | scripted taps — BW2 ignores held buttons across transitions |
+| `emu_probe(sampleFrames)` | DISPCNT, ext-pal bits, palette churn, sprite census |
+| `emu_flood_palette` / `emu_set_palette_override` | the recolor primitives |
+| `emu_read_main_ram(addr, len)` | ARM9 addresses, same as `white2_addresses` |
+| `emu_flush_save` | commits pending SRAM |
+
+`emu_start` never defaults a save path. Defaulting it would risk writing next
+to the user's cartridge dump, and silently adopting an existing RetroArch
+`.sav` would risk corrupting a real playthrough. Point it at a **copy**.
 
 ---
 
 ## 7. Known gaps
 
+* **The Emulator window has not been seen rendering.** See §6.7. Highest
+  priority, and cheap: open it and look.
 * **No audio.** The SPU runs; nothing drains it. Needs `SPU::ReadOutput`
   exposed and a `cpal` sink.
-* **No savestates through the shim.** `NDS::DoSavestate` exists; exposing it
-  would make battle-time testing far cheaper.
+* **No savestates through the shim.** `NDS::DoSavestate` exists and is still
+  not exposed. This is now the main thing standing between the project and
+  the battle-time measurements below — booting to a battle by hand every run
+  is the reason they are still open.
 * **Not built or tested on Windows or Linux.** `build.rs` emits the right link
   libraries for both (mirroring `core`'s own `target_link_libraries`), and the
   Platform implementation is portable C++ with one Unix-flavoured absolute-path
-  check in `GetLocalFilePath`, but neither has been compiled. Windows is a
-  stated future target, so this should be exercised sooner rather than later.
-* **Palette churn during battle is unmeasured.** See §3.
-* **Extended-palette behaviour during battle is unverified.** See §5.4.
+  check in `GetLocalFilePath`, but neither has been compiled. The macOS
+  deployment-target fix in §6.4 is Apple-only and does not affect them.
+  Windows is a stated future target, so this should be exercised sooner rather
+  than later.
+* **Palette churn during battle is still unmeasured.** `emu_probe` is the
+  tool and it works — but see §8.
+* **Extended-palette behaviour during battle is still unverified.** Same tool,
+  same blocker.
 * **GPL.** melonDS is GPLv3. Anything that links `melonds-sys` inherits that.
   This is a personal, non-distributed project on the user's own legally-dumped
   cartridge, so it isn't a problem today, but it constrains any future
   distribution.
+
+---
+
+## 8. The two battle-time questions, and why they are still open
+
+Both questions — how much `GPU::Palette` the game rewrites per frame during a
+wild battle, and whether `DISPCNT` bit 31 (OBJ extended palettes) is set then —
+are now answerable in **one call**: `emu_probe` returns both, along with a
+census of the 64×64 4bpp sprites that a Pokémon battle sprite is assembled
+from. The measurement tool is built and tested.
+
+What is missing is a battle to point it at. There is no save file on this
+machine (no `.sav` next to the ROM, nothing in RetroArch's `saves/`), and
+reaching wild grass from a cold boot means playing through the Aspertia City
+opening — including a touchscreen name-entry keyboard, which is not something
+to script blind. The honest position is that this is a ten-minute job *for a
+human with a save file* and an open-ended one for an automated script.
+
+Two ways to close it, in order of preference:
+
+1. **Expose `NDS::DoSavestate` through the shim** (§7). Then a savestate taken
+   once in a battle makes this measurement — and every future recolor
+   experiment — a one-command operation instead of a playthrough. This is the
+   change that pays for itself fastest.
+2. **Point `emu_start` at a copy of a real save**, open the Emulator window,
+   walk into grass, and press **Probe GPU** in the window. The readout names
+   OBJ ext-pal per engine, churn in bytes per frame over a 120-frame sample
+   (with the peak single-frame figure, since an average hides a once-a-second
+   full-palette rewrite), and the 4bpp banks in use.
+
+What is already known, and does not change: churn is **0 bytes/frame** at both
+the title screen and the main menu, measured over 120 frames each, and
+`DISPCNT` bit 31 is **clear** on both engines at both. That is encouraging for
+"write the recolor once per encounter" but it is not evidence about battle,
+which is the case that matters. Do not design the reapply cadence on it.
+
+Note also §6.5: whatever the churn turns out to be, an override that is
+cleared must restore the bytes it overwrote, because at 0 bytes/frame the game
+will not repaint over a stale recolor on its own.

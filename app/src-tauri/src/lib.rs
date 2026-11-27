@@ -25,6 +25,9 @@ pub fn run() {
         .manage(embedded::EmuState::default())
         .setup(|app| {
             live_driver::start_driver(app.handle().clone());
+            // No-op unless $SHIMMEROGUE_AUTOSTART_EMU is set; see
+            // `embedded::commands::autostart_from_env`.
+            embedded::commands::autostart_from_env(app.handle());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

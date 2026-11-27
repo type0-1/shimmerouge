@@ -403,6 +403,47 @@ pub fn open_emulator_window(app: AppHandle) -> Result<(), String> {
     Ok(())
 }
 
+/// Environment variable that opens the Emulator window at startup, and boots
+/// `$SHIMMEROGUE_ROM` into it if one is set.
+///
+/// A development affordance, not a feature: iterating on the Emulator window
+/// otherwise means clicking through the main panel on every launch, and
+/// automated checks have no way to reach a webview button at all. Unset, this
+/// does nothing and the embedded path stays entirely opt-in.
+pub const AUTOSTART_ENV_VAR: &str = "SHIMMEROGUE_AUTOSTART_EMU";
+
+fn truthy(value: &str) -> bool {
+    matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on")
+}
+
+/// Honours [`AUTOSTART_ENV_VAR`]. Called from `lib.rs`'s setup hook; failures
+/// are logged rather than propagated, because a broken ROM path must not stop
+/// the rest of the app (including the RetroArch panel) from coming up.
+pub fn autostart_from_env(app: &AppHandle) {
+    let Ok(flag) = std::env::var(AUTOSTART_ENV_VAR) else {
+        return;
+    };
+    if !truthy(&flag) {
+        return;
+    }
+
+    if let Err(e) = open_emulator_window(app.clone()) {
+        eprintln!("[emu] could not open the Emulator window: {e}");
+        return;
+    }
+    if std::env::var(ROM_ENV_VAR).is_err() {
+        return;
+    }
+    // Booting copies a cart image and direct-boots, which takes long enough
+    // to be worth keeping off the setup hook -- a slow disk would otherwise
+    // delay the main window appearing.
+    let state = app.state::<EmuState>();
+    match emu_start(state, None, None) {
+        Ok(status) => eprintln!("[emu] autostarted {:?}", status.game_code),
+        Err(e) => eprintln!("[emu] autostart failed: {e}"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -440,6 +481,18 @@ mod tests {
         let state = EmuState::default();
         assert!(state.held.lock().unwrap().apply("KeyX", true));
         assert_eq!(state.held.lock().unwrap().mask(), melonds_sys::Keys::A);
+    }
+
+    #[test]
+    fn autostart_only_fires_on_an_affirmative_value() {
+        // "0" and "false" must not count as set-and-therefore-on, which is
+        // the classic way an opt-in env var becomes impossible to turn off.
+        for yes in ["1", "true", "TRUE", "yes", "on", " 1 "] {
+            assert!(truthy(yes), "{yes:?} should enable autostart");
+        }
+        for no in ["0", "false", "no", "off", "", "maybe"] {
+            assert!(!truthy(no), "{no:?} should not enable autostart");
+        }
     }
 
     #[test]
