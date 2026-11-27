@@ -230,6 +230,14 @@ pub enum EmuCommand {
     LoadRom {
         rom: PathBuf,
         save: Option<PathBuf>,
+        /// Whether the thread should be paused once the ROM is up.
+        ///
+        /// Set by the thread itself as part of handling this command, not by
+        /// the caller afterwards -- otherwise the loop gets to run an
+        /// unpredictable handful of frames in the gap between `load_rom`
+        /// returning and a `set_paused(true)` landing, which is fatal to any
+        /// experiment that compares two instances frame for frame.
+        start_paused: bool,
         reply: Sender<Result<String, String>>,
     },
     SetKeys(Keys),
@@ -243,6 +251,9 @@ pub enum EmuCommand {
     /// the live window.
     FloodPalette(Option<Bgr555>),
     ReadMainRam { addr: u32, len: u32, reply: Sender<Result<Vec<u8>, String>> },
+    /// Reads `GPU::Palette`. Needed from outside the thread to verify that a
+    /// cleared override really put the original bytes back.
+    ReadPalette { offset: u32, len: u32, reply: Sender<Result<Vec<u8>, String>> },
     Probe { sample_frames: u32, reply: Sender<GpuProbe> },
     FlushSave { reply: Sender<Result<(), String>> },
     Shutdown,
@@ -339,12 +350,30 @@ impl EmuRunner {
             .map_err(|e| format!("the emulator thread did not answer: {e}"))
     }
 
+    /// Boots a ROM and starts running it.
     pub fn load_rom(&self, rom: PathBuf, save: Option<PathBuf>) -> Result<String, String> {
+        self.load_rom_inner(rom, save, false)
+    }
+
+    /// Boots a ROM but leaves the thread paused, so the caller drives it with
+    /// [`Self::step`] instead. This is what makes frame-exact experiments
+    /// possible: the pause is applied by the emulator thread as part of
+    /// booting, so not a single frame slips through first.
+    pub fn load_rom_paused(&self, rom: PathBuf, save: Option<PathBuf>) -> Result<String, String> {
+        self.load_rom_inner(rom, save, true)
+    }
+
+    fn load_rom_inner(
+        &self,
+        rom: PathBuf,
+        save: Option<PathBuf>,
+        start_paused: bool,
+    ) -> Result<String, String> {
         // Loading copies the whole cart image and boots; 60s is generous
         // rather than tight, because a cold page cache on a 512MB dump is
         // slow and timing out here would look like a crash.
         self.request(
-            |reply| EmuCommand::LoadRom { rom, save, reply },
+            |reply| EmuCommand::LoadRom { rom, save, start_paused, reply },
             Duration::from_secs(60),
         )?
     }
@@ -379,6 +408,13 @@ impl EmuRunner {
     pub fn read_main_ram(&self, addr: u32, len: u32) -> Result<Vec<u8>, String> {
         self.request(
             |reply| EmuCommand::ReadMainRam { addr, len, reply },
+            Duration::from_secs(5),
+        )?
+    }
+
+    pub fn read_palette(&self, offset: u32, len: u32) -> Result<Vec<u8>, String> {
+        self.request(
+            |reply| EmuCommand::ReadPalette { offset, len, reply },
             Duration::from_secs(5),
         )?
     }
@@ -490,6 +526,17 @@ struct ThreadState {
     keys: Keys,
     palette_override: Option<PaletteOverride>,
     flood: Option<Bgr555>,
+    /// The palette as it was before a flood started.
+    ///
+    /// `GPU::Palette` is ordinary memory and the game does not necessarily
+    /// rewrite it -- measured churn at the title screen is **zero** bytes per
+    /// frame. So simply ceasing to flood does not bring the picture back; the
+    /// screen stays whatever colour it was painted until the game happens to
+    /// write the palette again, which may be never. Anything that overwrites
+    /// the palette has to be able to put it back.
+    flood_saved: Option<Vec<u8>>,
+    /// The same, for the single-bank override: `(engine, bank, original)`.
+    override_saved: Option<(Engine, u8, [Bgr555; PALETTE_BANK_COLORS])>,
 }
 
 fn emu_thread(shared: Arc<EmuShared>, rx: Receiver<EmuCommand>, config: Config) {
@@ -503,6 +550,8 @@ fn emu_thread(shared: Arc<EmuShared>, rx: Receiver<EmuCommand>, config: Config) 
         keys: Keys::none(),
         palette_override: None,
         flood: None,
+        flood_saved: None,
+        override_saved: None,
     };
     let mut clock = FrameClock::new();
     let mut meter = FpsMeter::new();
@@ -593,7 +642,7 @@ fn handle_command(
     match cmd {
         EmuCommand::Shutdown => return false,
 
-        EmuCommand::LoadRom { rom, save, reply } => {
+        EmuCommand::LoadRom { rom, save, start_paused, reply } => {
             let result = load_rom(state, shared, config, &rom, save.as_deref());
             match &result {
                 Ok(code) => {
@@ -601,7 +650,7 @@ fn handle_command(
                     *shared.game_code.lock().unwrap() = code.clone();
                     *shared.rom_path.lock().unwrap() = Some(rom.display().to_string());
                     shared.rom_loaded.store(true, Ordering::Release);
-                    shared.set_paused(false);
+                    shared.set_paused(start_paused);
                 }
                 Err(e) => {
                     shared.set_error(e.clone());
@@ -646,13 +695,65 @@ fn handle_command(
             let _ = reply.send(ran);
         }
 
-        EmuCommand::SetPaletteOverride(over) => state.palette_override = over,
+        EmuCommand::SetPaletteOverride(over) => {
+            if let Some(emu) = state.emu.as_mut() {
+                // Put back whatever the outgoing override was painting over,
+                // unless the incoming one targets the same bank (in which
+                // case the saved copy is still the right one to keep).
+                let keep = matches!(
+                    (&state.override_saved, &over),
+                    (Some((e, b, _)), Some(o)) if *e == o.engine && *b == o.bank
+                );
+                if !keep
+                    && let Some((engine, bank, colors)) = state.override_saved.take()
+                    && let Err(e) = emu.write_obj_palette_bank(engine, bank, &colors)
+                {
+                    shared.set_error(format!("restoring palette bank {bank}: {e}"));
+                }
+                if let Some(o) = &over
+                    && state.override_saved.is_none()
+                {
+                    state.override_saved = emu
+                        .obj_palette_bank(o.engine, o.bank)
+                        .ok()
+                        .map(|c| (o.engine, o.bank, c));
+                }
+            }
+            state.palette_override = over;
+        }
 
-        EmuCommand::FloodPalette(color) => state.flood = color,
+        EmuCommand::FloodPalette(color) => {
+            if let Some(emu) = state.emu.as_mut() {
+                match (state.flood.is_some(), color.is_some()) {
+                    // Starting: snapshot before the first destructive write.
+                    (false, true) => {
+                        state.flood_saved = emu.palette(0, MDS_PALETTE_SIZE as u32).ok();
+                    }
+                    // Stopping: the game won't necessarily repaint, so we must.
+                    (true, false) => {
+                        if let Some(saved) = state.flood_saved.take()
+                            && let Err(e) = emu.write_palette(0, &saved)
+                        {
+                            shared.set_error(format!("restoring the palette: {e}"));
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            state.flood = color;
+        }
 
         EmuCommand::ReadMainRam { addr, len, reply } => {
             let result = match state.emu.as_ref() {
                 Some(emu) => emu.main_ram(addr, len).map_err(|e| e.to_string()),
+                None => Err("no ROM loaded".to_string()),
+            };
+            let _ = reply.send(result);
+        }
+
+        EmuCommand::ReadPalette { offset, len, reply } => {
+            let result = match state.emu.as_ref() {
+                Some(emu) => emu.palette(offset, len).map_err(|e| e.to_string()),
                 None => Err("no ROM loaded".to_string()),
             };
             let _ = reply.send(result);
@@ -703,6 +804,10 @@ fn load_rom(
     state.keys = Keys::none();
     state.flood = None;
     state.palette_override = None;
+    // The snapshots belonged to the previous cart's palette; keeping them
+    // would write one game's colours into another's.
+    state.flood_saved = None;
+    state.override_saved = None;
     state.emu = Some(emu);
     Ok(code)
 }

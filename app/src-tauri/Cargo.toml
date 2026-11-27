@@ -17,6 +17,12 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[dev-dependencies]
+# Dumping emulator frames to disk so the embedded video path can be checked by
+# eye, not only mechanically. Already in the tree as a tauri-build transitive
+# dependency, so this adds nothing to the dependency graph.
+png = "0.18"
+
 [dependencies]
 tauri = { version = "2", features = [] }
 tauri-plugin-opener = "2"

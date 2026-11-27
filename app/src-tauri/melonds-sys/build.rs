@@ -29,10 +29,49 @@
 //!
 //! 3. **Static link order.** Our shim depends on `core`, which depends on
 //!    `teakra`; `-lcore` must therefore come before `-lteakra`.
+//!
+//! 4. **The macOS deployment target must match rustc's.** See
+//!    [`apple_deployment_target`].
 
 use std::collections::HashMap;
 use std::env;
 use std::path::{Path, PathBuf};
+
+/// The minimum macOS version to compile the C++ for.
+///
+/// melonDS's own `CMakeLists.txt` sets `CMAKE_OSX_DEPLOYMENT_TARGET` to
+/// 10.15, and leaving it there breaks the link on Apple Silicon. `ARMJIT.cpp`
+/// guards `pthread_jit_write_protect_np` with
+/// `__builtin_available(macOS 11.0, *)`; with a minimum of 10.15 that check
+/// cannot be folded at compile time, so clang emits a call to
+/// `___isPlatformVersionAtLeast`. That symbol lives in clang's compiler-rt,
+/// which rustc never links -- it passes `-nodefaultlibs` and substitutes its
+/// own `libcompiler_builtins`, where the symbol does not exist. The result is
+/// an "Undefined symbols for architecture arm64" failure at the final link,
+/// with nothing in the error pointing at the deployment target.
+///
+/// Raising the minimum to rustc's own (11.0 on `aarch64-apple-darwin`, which
+/// is the first macOS that ran on Apple Silicon at all) lets clang fold the
+/// check to a constant, so the symbol is never referenced. Nothing is lost:
+/// rustc would not have produced a binary that runs on anything older.
+///
+/// A `MACOSX_DEPLOYMENT_TARGET` in the environment wins, because rustc honours
+/// it too and the two sides have to agree.
+fn apple_deployment_target(target_arch: &str) -> String {
+    if let Ok(explicit) = env::var("MACOSX_DEPLOYMENT_TARGET") {
+        if !explicit.trim().is_empty() {
+            return explicit;
+        }
+    }
+    match target_arch {
+        "aarch64" => "11.0".to_string(),
+        // rustc's default for x86_64-apple-darwin. The JIT -- and therefore
+        // ARMJIT.cpp and the availability check -- is force-disabled there by
+        // upstream anyway, so this is only about not emitting mismatch
+        // warnings.
+        _ => "10.12".to_string(),
+    }
+}
 
 fn main() {
     let manifest_dir = PathBuf::from(env::var("CARGO_MANIFEST_DIR").unwrap());
@@ -55,6 +94,11 @@ fn main() {
     println!("cargo:rerun-if-changed={}", melonds_dir.join("src").display());
 
     let want_jit = cfg!(feature = "jit");
+    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
+    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
+    let target_arch = env::var("CARGO_CFG_TARGET_ARCH").unwrap_or_default();
+    let apple_min = matches!(target_os.as_str(), "macos" | "ios")
+        .then(|| apple_deployment_target(&target_arch));
 
     // ---- 1. build melonDS's core static library -------------------------
     let mut cfg = cmake::Config::new(&melonds_dir);
@@ -71,6 +115,11 @@ fn main() {
         .define("ENABLE_LTO", "OFF")
         .define("ENABLE_LTO_RELEASE", "OFF")
         .define("USE_VCPKG", "OFF");
+
+    // Overrides melonDS's own 10.15; see `apple_deployment_target`.
+    if let Some(min) = &apple_min {
+        cfg.define("CMAKE_OSX_DEPLOYMENT_TARGET", min);
+    }
 
     let dst = cfg.build();
     let build_dir = dst.join("build");
@@ -122,6 +171,12 @@ fn main() {
         .flag_if_supported("-fwrapv")
         .warnings(false);
 
+    // Same minimum as `core` was just built with, so the two halves of the
+    // C++ don't disagree about what the platform provides.
+    if let Some(min) = &apple_min {
+        cc_build.flag(format!("-mmacosx-version-min={min}"));
+    }
+
     if jit_enabled {
         cc_build.define("JIT_ENABLED", None);
     }
@@ -140,8 +195,6 @@ fn main() {
     println!("cargo:rustc-link-lib=static=core");
     println!("cargo:rustc-link-lib=static=teakra");
 
-    let target_os = env::var("CARGO_CFG_TARGET_OS").unwrap_or_default();
-    let target_env = env::var("CARGO_CFG_TARGET_ENV").unwrap_or_default();
     match target_os.as_str() {
         "macos" | "ios" => {
             println!("cargo:rustc-link-lib=dylib=c++");

@@ -17,6 +17,10 @@
     openVaultWindow,
     dismissRunSummary,
   } from "$lib/stores/appStore";
+  // The embedded-melonDS window. Deliberately imported from $lib/emu rather
+  // than appStore: that store is the RetroArch-backed live panel and the two
+  // paths share no state.
+  import { openEmulatorWindow } from "$lib/emu";
   import RunHeader from "./RunHeader.svelte";
   import TeamPanel from "./TeamPanel.svelte";
   import RulesPanel from "./RulesPanel.svelte";
@@ -69,6 +73,13 @@
     </div>
     <div class="footer">
       <button class="vault-btn" onclick={() => openVaultWindow()}>🗄 Vault</button>
+      <button
+        class="vault-btn"
+        onclick={() => openEmulatorWindow()}
+        title="Play White 2 in an embedded melonDS core. Separate from the RetroArch connection this panel reads from."
+      >
+        🎮 Emulator
+      </button>
     </div>
   {/if}
 
@@ -140,6 +151,8 @@
   .footer {
     padding: 10px 14px;
     border-top: 1px solid var(--border);
+    display: flex;
+    gap: 6px;
   }
 
   .vault-btn {
