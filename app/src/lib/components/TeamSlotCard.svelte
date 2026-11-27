@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { TeamSlot } from "$lib/types";
   import { tierInfo } from "$lib/tierInfo";
+  import { speciesDisplayName } from "$lib/pokeSprites";
   import SpeciesSprite from "./SpeciesSprite.svelte";
 
   let { slot, compact = false }: { slot: TeamSlot; compact?: boolean } = $props();
@@ -10,7 +11,20 @@
   const hpColor = $derived(hpPct > 50 ? "#6fe08a" : hpPct > 20 ? "#f0c35e" : "#ff5d7a");
   const isDead = $derived(slot.status === "dead");
   const isEmpty = $derived(slot.status === "empty");
-  const displayName = $derived(slot.nickname || slot.species || "---");
+
+  // The live bridge only has a national dex number (e.g. "501"), not a name -
+  // resolve the real name async; debug/mock data is already a name and just
+  // passes through unchanged.
+  let resolvedSpeciesName = $state<string | null>(null);
+  $effect(() => {
+    const species = slot.species;
+    resolvedSpeciesName = species;
+    speciesDisplayName(species).then((name) => {
+      if (species === slot.species) resolvedSpeciesName = name;
+    });
+  });
+
+  const displayName = $derived(slot.nickname || resolvedSpeciesName || "---");
 </script>
 
 {#if isEmpty}
@@ -22,7 +36,7 @@
     class="slot {info.cssClass}"
     class:compact
     class:dead={isDead}
-    title="{displayName}{slot.species && slot.nickname ? ` (${slot.species})` : ''} - Lv. {slot.level}{slot.variantTier !== 'none' ? ' - ' + info.label : ''}"
+    title="{displayName}{resolvedSpeciesName && slot.nickname ? ` (${resolvedSpeciesName})` : ''} - Lv. {slot.level}{slot.variantTier !== 'none' ? ' - ' + info.label : ''}"
   >
     <div class="row-top">
       <SpeciesSprite
@@ -39,7 +53,7 @@
     </div>
     {#if !compact}
       <div class="row-sub">
-        <span class="species">{slot.species}</span>
+        <span class="species">{resolvedSpeciesName}</span>
         {#if slot.variantTier !== "none"}
           <span class="tier-dot {info.cssClass}" style="background:{info.cssClass ? undefined : info.color}"></span>
           <span class="tier-label" style="color:{info.color}">{info.label}</span>
