@@ -1,6 +1,8 @@
 //! Replaces the mock ticker with real reads from a running RetroArch +
 //! melonDS session. Ticks once a second and attempts a live party read via
-//! `retroarch_bridge` + `white2_addresses` + `gen5_party`.
+//! `retroarch_bridge` + `white2_addresses` + `gen5_party`, plus a wild-battle
+//! check that rolls a real variant (`rules_engine`) the moment a new wild
+//! encounter's enemy Pokemon shows up.
 //!
 //! The run timer only advances while a live read actually succeeds - a
 //! stopped clock would be ambiguous ("is this frozen because nothing's
@@ -12,7 +14,9 @@
 //! that tick and the previous team state is left alone - no flicker to an
 //! all-empty team just because of a transient hiccup. There is no retained
 //! connection: each tick opens a fresh UDP "connection" (cheap - UDP has no
-//! handshake), which sidesteps having to detect/recover a stale socket.
+//! handshake), which sidesteps having to detect/recover a stale socket. The
+//! party read, area read, and wild-battle check all share that one
+//! connection per tick rather than each opening their own.
 //!
 //! The run number/timer are also tied to *which save file* is loaded (by
 //! Trainer ID + Secret ID, see `white2_addresses::TRAINER_IDS`) via
@@ -22,14 +26,16 @@
 
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::gen5_party::{decrypt_party_pokemon, PARTY_SLOT_STRIDE};
+use crate::gen5_party::{decrypt_party_pokemon, PartyPokemon, PARTY_SLOT_STRIDE};
+use crate::mock;
 use crate::persistence;
 use crate::retroarch_bridge::RetroArchClient;
-use crate::state::AppState;
-use crate::types::{AreaState, SlotStatus, TeamSlot, VariantTier};
+use crate::rules_engine::{self, OddsTable};
+use crate::state::{AppState, LOG_CAP};
+use crate::types::{AreaState, LogEntry, LogKind, SlotStatus, TeamSlot, VariantReveal, VariantTier};
 use crate::white2_addresses::{
-    CURRENT_ZONE_OFFSET, MAIN_POINTER_ADDR, PARENT_ZONE_OFFSET, PARTY_BASE, PARTY_COUNT,
-    TRAINER_IDS,
+    CURRENT_ZONE_OFFSET, ENEMY_BASE, MAIN_POINTER_ADDR, PARENT_ZONE_OFFSET, PARTY_BASE,
+    PARTY_COUNT, TRAINER_IDS,
 };
 use crate::white2_zones::area_name;
 
@@ -41,62 +47,77 @@ pub fn start_driver(app: AppHandle) {
     let mut store = store_path.as_deref().map(persistence::load).unwrap_or_default();
     let mut current_save_key: Option<String> = None;
 
-    std::thread::spawn(move || loop {
-        std::thread::sleep(std::time::Duration::from_secs(1));
+    std::thread::spawn(move || {
+        // PID of the enemy Pokemon last seen at `ENEMY_BASE`, so a wild
+        // encounter rolls exactly once (on the tick it first appears)
+        // instead of every tick for as long as the battle lasts. Reset to 0
+        // whenever the slot reads empty (no battle, or RetroArch
+        // unreachable), which re-arms detection for the next encounter.
+        let mut last_enemy_pid: u32 = 0;
 
-        let state = app.state::<AppState>();
-        let read = read_live_state();
-        let connected = read.is_some();
+        loop {
+            std::thread::sleep(std::time::Duration::from_secs(1));
 
-        let mut run = state.run.lock().unwrap();
-        run.connected = connected;
+            let state = app.state::<AppState>();
+            let client = RetroArchClient::connect(RETROARCH_ADDR).ok();
+            let read = client.as_ref().and_then(read_live_team);
+            let connected = read.is_some();
 
-        if let Some((team, (trainer_id, secret_id))) = read {
-            let key = persistence::save_key(trainer_id, secret_id);
-            if current_save_key.as_deref() != Some(key.as_str()) {
-                // First tick ever, or the loaded save changed underneath us
-                // (RetroArch loaded a different save file) - (re)seed
-                // run_number/timer_seconds from whatever's on disk for this
-                // save's identity, creating a fresh record if it's new.
-                let record = persistence::resolve_record(&mut store, &key);
-                run.run_number = record.run_number;
-                run.timer_seconds = record.timer_seconds;
-                current_save_key = Some(key);
-            }
+            let mut run = state.run.lock().unwrap();
+            run.connected = connected;
 
-            run.timer_seconds += 1;
-            if let Some(key) = &current_save_key {
-                if let Some(record) = store.saves.get_mut(key) {
-                    record.timer_seconds = run.timer_seconds;
+            if let Some((team, (trainer_id, secret_id))) = read {
+                let key = persistence::save_key(trainer_id, secret_id);
+                if current_save_key.as_deref() != Some(key.as_str()) {
+                    // First tick ever, or the loaded save changed underneath
+                    // us (RetroArch loaded a different save file) - (re)seed
+                    // run_number/timer_seconds from whatever's on disk for
+                    // this save's identity, creating a fresh record if new.
+                    let record = persistence::resolve_record(&mut store, &key);
+                    run.run_number = record.run_number;
+                    run.timer_seconds = record.timer_seconds;
+                    current_save_key = Some(key);
                 }
-            }
-            if let Some(path) = &store_path {
-                persistence::save(path, &store);
+
+                run.timer_seconds += 1;
+                if let Some(key) = &current_save_key {
+                    if let Some(record) = store.saves.get_mut(key) {
+                        record.timer_seconds = run.timer_seconds;
+                    }
+                }
+                if let Some(path) = &store_path {
+                    persistence::save(path, &store);
+                }
+
+                *state.team.lock().unwrap() = team.clone();
+                let run_snapshot = run.clone();
+                drop(run);
+                let _ = app.emit("run:update", run_snapshot);
+                let _ = app.emit("team:update", team);
+            } else {
+                let run_snapshot = run.clone();
+                drop(run);
+                let _ = app.emit("run:update", run_snapshot);
             }
 
-            *state.team.lock().unwrap() = team.clone();
-            let run_snapshot = run.clone();
-            drop(run);
-            let _ = app.emit("run:update", run_snapshot);
-            let _ = app.emit("team:update", team);
-        } else {
-            let run_snapshot = run.clone();
-            drop(run);
-            let _ = app.emit("run:update", run_snapshot);
-        }
-
-        if let Some(area) = read_live_area() {
-            *state.area.lock().unwrap() = area.clone();
-            let _ = app.emit("area:update", area);
+            match &client {
+                Some(client) => {
+                    if let Some(area) = read_live_area(client) {
+                        *state.area.lock().unwrap() = area.clone();
+                        let _ = app.emit("area:update", area);
+                    }
+                    check_wild_encounter(&app, &state, client, &mut last_enemy_pid);
+                }
+                None => last_enemy_pid = 0,
+            }
         }
     });
 }
 
-/// Reads the live team and the current save's Trainer ID/Secret ID in one
-/// RetroArch "connection" (cheap - just reuses the same UDP socket for both
-/// reads). Both have to succeed for this to count as a usable live read.
-fn read_live_state() -> Option<(Vec<TeamSlot>, (u16, u16))> {
-    let client = RetroArchClient::connect(RETROARCH_ADDR).ok()?;
+/// Reads the live team and the current save's Trainer ID/Secret ID using an
+/// already-open connection. Both have to succeed for this to count as a
+/// usable live read.
+fn read_live_team(client: &RetroArchClient) -> Option<(Vec<TeamSlot>, (u16, u16))> {
     let count = client.read_core_memory(PARTY_COUNT, 1).ok()?[0] as usize;
 
     let mut team = Vec::with_capacity(PARTY_SIZE);
@@ -130,7 +151,10 @@ fn read_live_state() -> Option<(Vec<TeamSlot>, (u16, u16))> {
                     hp_current: hp_current as i32,
                     hp_max: hp_max as i32,
                     status,
-                    variant_tier: VariantTier::None, // No real variant system yet.
+                    // Party mons aren't variant-rolled (that only happens on
+                    // the wild encounter that caught them, not re-derived
+                    // from party reads).
+                    variant_tier: VariantTier::None,
                 }
             }
             None => TeamSlot {
@@ -158,9 +182,7 @@ fn read_live_state() -> Option<(Vec<TeamSlot>, (u16, u16))> {
 /// `active_event` have no real data source yet (no Nuzlocke-rules/route-event
 /// system exists) - they're left at their honest defaults rather than
 /// fabricated, same as the rest of `AreaState` before this.
-fn read_live_area() -> Option<AreaState> {
-    let client = RetroArchClient::connect(RETROARCH_ADDR).ok()?;
-
+fn read_live_area(client: &RetroArchClient) -> Option<AreaState> {
     let ptr_bytes = client.read_core_memory(MAIN_POINTER_ADDR, 4).ok()?;
     let main_ptr = u32::from_le_bytes(ptr_bytes.try_into().ok()?);
     let base = 0x0200_0000u32.wrapping_add(main_ptr & 0x00FF_FFFF);
@@ -188,4 +210,100 @@ fn read_live_area() -> Option<AreaState> {
         encounter_used: false,
         active_event: None,
     })
+}
+
+/// Reads the enemy/opponent Pokemon at `ENEMY_BASE` (battle slot 0). Returns
+/// the raw PID alongside the decoded struct - the PID is used by the caller
+/// purely as a cheap "is this the same encounter as last tick" identity
+/// check, not as game data.
+///
+/// An earlier version of this also read slot 1 (`ENEMY_BASE + STRIDE`) as a
+/// "does the opponent have a second Pokemon" heuristic for excluding trainer
+/// battles. Live testing on 2026-11-27 across three real wild encounters
+/// disproved that: slot 1 consistently held the *same* stale, non-empty
+/// bytes regardless of what was actually happening in slot 0 (including
+/// byte-for-byte identical content to slot 0 in one capture) - it isn't a
+/// real second-opponent slot that's reliably empty for wild battles, it's
+/// unrelated/uninitialized memory this project doesn't understand yet. A
+/// heuristic built on it would misfire unpredictably, which is worse than
+/// having no wild/trainer distinction at all, so it was removed. See
+/// `check_wild_encounter`'s doc comment for the resulting limitation.
+fn read_enemy_slot_0(client: &RetroArchClient) -> Option<(u32, PartyPokemon)> {
+    let raw = client.read_core_memory(ENEMY_BASE, PARTY_SLOT_STRIDE).ok()?;
+    if raw.len() != PARTY_SLOT_STRIDE {
+        return None;
+    }
+    let pid = u32::from_le_bytes(raw[0..4].try_into().ok()?);
+    let mon = decrypt_party_pokemon(&raw)?;
+    Some((pid, mon))
+}
+
+/// Edge-triggers a real variant roll the moment a new wild encounter's enemy
+/// Pokemon appears at `ENEMY_BASE`. Fires `variant:reveal` (the same event
+/// the frontend already handles via the debug-trigger button, now driven by
+/// a real encounter instead) whenever the roll lands on an actual tier -
+/// which is most of the time *not* the case, by design: these are rare-tier
+/// odds, so no event at all is the overwhelmingly common outcome.
+///
+/// Known limitation - wild vs. trainer battles are NOT distinguished: no
+/// documented or live-discoverable RAM signal was found for White 2 that
+/// reliably tells the two apart (see `white2_addresses::ENEMY_BASE` and
+/// `read_enemy_slot_0`'s doc comments for the research trail, including a
+/// disproved slot-1 heuristic). This fires on *any* single-opponent battle,
+/// wild or trainer. Finding a real distinguishing signal is follow-up work,
+/// not something to fake with an unreliable heuristic.
+///
+/// Also worth knowing: on the exact poll tick a battle starts, `ENEMY_BASE`
+/// can briefly hold transient/leftover bytes that are not yet the real
+/// struct (confirmed live - see `gen5_party`'s
+/// `transient_battle_start_garbage_does_not_false_positive` test). This is
+/// harmless here: `decrypt_party_pokemon` correctly returns `None` for that
+/// garbage, so `read_enemy_slot_0` returns `None`, `last_enemy_pid` resets to
+/// 0, and the real struct (present a tick later) is picked up as a "new"
+/// encounter on the very next poll instead.
+fn check_wild_encounter(
+    app: &AppHandle,
+    state: &AppState,
+    client: &RetroArchClient,
+    last_enemy_pid: &mut u32,
+) {
+    let Some((pid, mon)) = read_enemy_slot_0(client) else {
+        *last_enemy_pid = 0;
+        return;
+    };
+    if pid == *last_enemy_pid {
+        return; // same encounter as last tick - already handled
+    }
+    *last_enemy_pid = pid;
+
+    let mut rng = rand::rng();
+    let tier = rules_engine::roll_tier(&mut rng, &OddsTable::production());
+    if tier == VariantTier::None {
+        return; // the common case at these odds - nothing to reveal
+    }
+
+    let species = mon.species.to_string();
+    let reveal = VariantReveal {
+        tier,
+        odds: tier.odds_label().to_string(),
+        species: species.clone(),
+        // V1 has no catch/party-assignment logic yet - this is a reveal
+        // only, not a real slot assignment, so there's no meaningful slot
+        // to point at. 0 matches the mock's placeholder convention.
+        slot_index: 0,
+    };
+    let _ = app.emit("variant:reveal", reveal);
+
+    let mut log = state.log.lock().unwrap();
+    let entry = LogEntry {
+        timestamp: mock::now_iso(),
+        message: format!("A {} {} appeared in the wild!", tier.display_name(), species),
+        kind: LogKind::Catch,
+    };
+    log.insert(0, entry.clone());
+    if log.len() > LOG_CAP {
+        log.truncate(LOG_CAP);
+    }
+    drop(log);
+    let _ = app.emit("log:append", entry);
 }

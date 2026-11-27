@@ -4,6 +4,7 @@ mod live_driver;
 mod mock;
 mod persistence;
 pub mod retroarch_bridge;
+pub mod rules_engine;
 mod state;
 mod types;
 pub mod white2_addresses;
