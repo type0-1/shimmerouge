@@ -3,22 +3,60 @@
 //! PokeCrypto.cs describe how the struct is *serialized to disk*, not how
 //! it's laid out while the game is running) - this was corrected empirically
 //! against a real live party (2026-11-27, a level 5 Snivy) after the
-//! save-file-derived offsets produced nonsense (level 219). Confirmed live:
-//! species AND level both live inside the shuffled/encrypted region, not in
-//! a separate unencrypted footer as Gen 4 docs describe. HP/stats haven't
-//! been located yet - see project memory for the ongoing investigation.
+//! save-file-derived offsets produced nonsense (level 219).
 //!
 //! Layout of the 220-byte (0xDC) Gen 5 live party structure:
 //!   0x00..0x04  Personality Value (PID, u32 LE)
 //!   0x04..0x06  unused/padding
 //!   0x06..0x08  Checksum (u16 LE) - seeds the block decryption
 //!   0x08..0x88  4 encrypted blocks of 32 bytes, physically stored in an
-//!               order permuted by `(PID >> 0xD) % 24`. After un-shuffling:
-//!                 logical block 0, offset 0x00: species (u16 LE)
-//!                 logical block 3, offset 0x1C: level (u8)
-//!   0x88..0xDC  Still unidentified - empirically NOT a clean plaintext
-//!               footer (looked like more encrypted noise in the live
-//!               sample), so not read by this module yet.
+//!               order permuted by `(PID >> 0xD) % 24`. After un-shuffling,
+//!               empirically confirmed against the live Snivy (cross-checked
+//!               against expected game constants - exp-for-level formula,
+//!               Snivy's real ability/base friendship, `Real96/PokeLua`'s
+//!               B2W2 field-offset logic for nature/IVs):
+//!                 logical block 0 (`Growth`):
+//!                   0x00 species (u16), 0x04 OT Trainer ID (u16),
+//!                   0x06 OT Secret ID (u16), 0x08 experience (u32),
+//!                   0x0C friendship (u8), 0x0D ability (u8, real ability
+//!                   ID, not a slot index)
+//!                 logical block 1 (`Attacks`):
+//!                   0x00/0x02/0x04/0x06 moves 1-4 (u16 each),
+//!                   0x08/0x09/0x0A/0x0B PP 1-4 (u8 each),
+//!                   0x10 packed IVs (u32: 5 bits each HP/Atk/Def/Spe/SpA/SpD,
+//!                   bit30 isEgg, bit31 isNicknamed), 0x18 nature (u8, byte
+//!                   1 of the word at this offset), 0x1A hidden-ability flag
+//!                   (bit 0)
+//!                 logical block 2: nickname (Gen 5 text encoding, UTF16-ish,
+//!                   0xFFFF-terminated) - NOT where PK5's save-file format
+//!                   puts EVs/contest stats; live RAM differs from save
+//!                   format here too.
+//!                 logical block 3 (`Misc`): 0x00 OT name (text, 0xFFFF
+//!                   terminated), 0x18 friendship(?)/unidentified, 0x1C
+//!                   level (u8, confirmed) - only `species` and `level` are
+//!                   actually wired into `PartyPokemon` below; the rest of
+//!                   this map is recorded here so future field-hunting
+//!                   (HP/stats) doesn't have to re-derive it from scratch.
+//!   0x88..0xDC  Still unidentified. Empirically NOT a clean plaintext
+//!               footer (looked like more encrypted noise), and NOT simply
+//!               more of the same block keystream continued past 128 bytes,
+//!               and NOT re-seeded with the checksum/PID and decrypted the
+//!               same way as the main blocks either - all three were tried
+//!               against the real captured sample below and all three
+//!               produced noise, not plausible small stat-sized values.
+//!
+//! HP/stats: NOT found this pass. ~12 minutes of live polling (see
+//! `examples/watch_party_diff.rs`) against this exact live Snivy - which
+//! never left slot 0 the whole time - showed zero byte-level changes
+//! anywhere in its 220-byte struct, including the 0x88..0xDC tail. Either
+//! no battle/damage/item-use happened during that window, or (more likely
+//! given the tail's behavior above) current/max HP for Gen 5 live party
+//! Pokémon aren't cached in this struct at all outside of battle, and
+//! instead live in a separate battle-session structure elsewhere in RAM
+//! that this module doesn't know the address of yet. Re-run
+//! `watch_party_diff` while actually watching a battle happen, or dump RAM
+//! during a battle and diff against `dump_logical_blocks`' output, to make
+//! progress here.
 
 const ENCRYPTED_LEN: usize = 128; // 4 blocks x 32 bytes
 const PARTY_LEN: usize = 0xDC; // 220 bytes - PKHeX's SIZE_5PARTY
