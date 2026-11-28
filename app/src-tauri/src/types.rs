@@ -85,18 +85,30 @@ pub struct RunSetup {
     pub custom_rules: CustomRunRules,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum LiveSource {
+    #[serde(rename = "none")]
+    None,
+    #[serde(rename = "retroarch")]
+    RetroArch,
+    #[serde(rename = "embedded")]
+    Embedded,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunState {
     pub run_number: u32,
     pub mode: RunMode,
+    pub source: LiveSource,
+    pub started: bool,
     pub heat_level: u32,
     pub timer_seconds: u64,
     pub currency: u64,
     pub is_golden_run: bool,
-    /// Whether the live memory bridge can currently reach RetroArch + the
-    /// running game. `timer_seconds` advances only for a started run while
-    /// this is true.
+    /// Whether the currently selected source can read the running game.
+    /// `source` identifies the source; the timer advances only for a started
+    /// run while this is true.
     pub connected: bool,
 }
 
@@ -108,6 +120,27 @@ pub struct RunStartResult {
     pub rules: ActiveRules,
     pub area: AreaState,
     pub log: Vec<LogEntry>,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LiveSource;
+
+    #[test]
+    fn live_source_serializes_to_frontend_contract_values() {
+        assert_eq!(
+            serde_json::to_string(&LiveSource::None).unwrap(),
+            "\"none\""
+        );
+        assert_eq!(
+            serde_json::to_string(&LiveSource::RetroArch).unwrap(),
+            "\"retroarch\""
+        );
+        assert_eq!(
+            serde_json::to_string(&LiveSource::Embedded).unwrap(),
+            "\"embedded\""
+        );
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

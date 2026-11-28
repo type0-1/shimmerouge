@@ -1,9 +1,9 @@
 <script lang="ts">
-  // The Emulator window: melonDS running in-process, drawn into a canvas.
-  //
-  // This is "Option B" made playable. It coexists with the RetroArch-backed
-  // live panel and shares no state with it.
+  // Embedded melonDS view. It can render as the main Play workspace pane or
+  // in the optional standalone Emulator window.
   import { onMount, onDestroy } from "svelte";
+  import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+  import type { RuleWarning } from "$lib/types";
   import {
     emuStart,
     emuStop,
@@ -27,6 +27,9 @@
     type GpuProbe,
   } from "$lib/emu";
   import { loadUiPreferences, saveUiPreference } from "$lib/uiPreferences";
+  import WarningOverlay from "../WarningOverlay.svelte";
+
+  let { workspace = false }: { workspace?: boolean } = $props();
 
   const SCREEN_W = 256;
   const SCREEN_H = 192;
@@ -39,6 +42,7 @@
   let savePath = $state("");
   let starting = $state(false);
   let message = $state<string | null>(null);
+  let activeWarning = $state<RuleWarning | null>(null);
   let probe = $state<GpuProbe | null>(null);
   let probing = $state(false);
   let flooding = $state(false);
@@ -60,8 +64,13 @@
   let fpsWindowStart = 0;
   let fpsWindowFrames = 0;
   let stopped = false;
+  let warningUnlisteners: UnlistenFn[] = [];
 
   onMount(async () => {
+    warningUnlisteners = await Promise.all([
+      listen<RuleWarning>("warning:show", (event) => (activeWarning = event.payload)),
+      listen<Record<string, never>>("warning:cleared", () => (activeWarning = null)),
+    ]);
     scale = loadUiPreferences().emulatorScale;
     preferencesLoaded = true;
     if (canvas) {
@@ -81,6 +90,7 @@
     stopped = true;
     cancelAnimationFrame(rafHandle);
     if (statusTimer) clearInterval(statusTimer);
+    warningUnlisteners.forEach((unlisten) => unlisten());
     void stopFlood();
   });
 
@@ -351,9 +361,9 @@
 
 <svelte:window onkeydown={onKeyDown} onkeyup={onKeyUp} onblur={onBlur} />
 
-<div class="emu-root">
+<div class="emu-root" class:workspace>
   <div class="topbar">
-    <span class="title">Embedded melonDS</span>
+    <span class="title">Shimmerogue Player</span>
     <span
       class="tag"
       class:live={status.romLoaded && !status.paused}
@@ -413,15 +423,15 @@
       aria-describedby="emu-key-legend"
       width={SCREEN_W}
       height={SCREEN_H * 2}
-      style:width="{SCREEN_W * scale}px"
-      style:height="{SCREEN_H * 2 * scale}px"
+      style:width={workspace ? "100%" : `${SCREEN_W * scale}px`}
+      style:height={workspace ? "100%" : `${SCREEN_H * 2 * scale}px`}
       onpointerdown={onPointerDown}
       onpointermove={onPointerMove}
       onpointerup={onPointerUp}
       onpointercancel={onPointerUp}
       onblur={onBlur}
     ></canvas>
-    <div class="screen-split" style:top="{SCREEN_H * scale}px"></div>
+    <div class="screen-split"></div>
   </div>
 
   {#if status.romLoaded}
@@ -548,15 +558,38 @@
       {#if message}<div class="note">{message}</div>{/if}
     </div>
   {/if}
+  {#if activeWarning}
+    <WarningOverlay warning={activeWarning} onAcknowledged={() => (activeWarning = null)} />
+  {/if}
 </div>
 
 <style>
   .emu-root {
+    position: relative;
     height: 100vh;
     display: flex;
     flex-direction: column;
     background: var(--bg-0);
     overflow-y: auto;
+  }
+
+  .emu-root.workspace {
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    flex: 1;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(230px, 32%);
+    grid-template-rows: auto auto minmax(0, 1fr) auto auto auto auto;
+    grid-template-areas:
+      "topbar topbar"
+      "loader loader"
+      "screen controls"
+      "screen pad"
+      "screen legend"
+      "screen gpu"
+      "screen errors";
+    overflow: auto;
   }
 
   .topbar {
@@ -569,6 +602,10 @@
     position: sticky;
     top: 0;
     z-index: 2;
+  }
+
+  .emu-root.workspace > .topbar {
+    grid-area: topbar;
   }
 
   .title {
@@ -607,6 +644,10 @@
     flex-direction: column;
     gap: 8px;
     border-bottom: 1px solid var(--border);
+  }
+
+  .emu-root.workspace > .loader {
+    grid-area: loader;
   }
 
   .loader label {
@@ -665,6 +706,20 @@
     line-height: 0;
   }
 
+  .emu-root.workspace .screen-wrap {
+    grid-area: screen;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 2 / 3;
+    max-width: min(100%, 42vh, 768px);
+    align-self: center;
+    justify-self: center;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+  }
+
   canvas {
     display: block;
     background: #000;
@@ -673,6 +728,12 @@
     /* The DS is 256x192; a smoothed upscale of pixel art reads as a bug. */
     image-rendering: pixelated;
     touch-action: none;
+  }
+
+  .emu-root.workspace canvas {
+    width: 100% !important;
+    height: 100% !important;
+    max-width: 100%;
   }
 
   /* Hairline marking the hinge, so the stacked screens don't read as one
@@ -684,6 +745,7 @@
     height: 1px;
     background: var(--bg-0);
     pointer-events: none;
+    top: 50%;
   }
 
   .controls,
@@ -693,6 +755,12 @@
     align-items: center;
     gap: 5px;
     padding: 0 10px 8px;
+  }
+
+  .emu-root.workspace > .controls {
+    grid-area: controls;
+    align-content: center;
+    padding: 8px;
   }
 
   .speeds {
@@ -752,6 +820,19 @@
     padding: 0 10px 8px;
   }
 
+  .emu-root.workspace > .pad {
+    grid-area: pad;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 8px;
+  }
+
+  .emu-root.workspace .faces {
+    width: 100%;
+  }
+
   .dpad {
     display: grid;
     grid-template-columns: repeat(3, 44px);
@@ -788,6 +869,11 @@
     color: var(--text-2);
   }
 
+  .emu-root.workspace > .legend {
+    grid-area: legend;
+    padding: 4px 8px 8px;
+  }
+
   .legend kbd {
     font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
     background: var(--bg-2);
@@ -801,6 +887,13 @@
   .gpu {
     border-top: 1px solid var(--border);
     padding-top: 8px;
+  }
+
+  .emu-root.workspace > .gpu {
+    grid-area: gpu;
+    min-width: 0;
+    max-height: 25vh;
+    overflow: auto;
   }
 
   .gpu summary {
@@ -852,6 +945,11 @@
     border-top: 1px solid var(--border);
     font-size: 10px;
     line-height: 1.5;
+  }
+
+  .emu-root.workspace > .errors {
+    grid-area: errors;
+    margin-top: 0;
   }
 
   .err {

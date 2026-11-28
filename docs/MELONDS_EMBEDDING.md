@@ -1,15 +1,16 @@
 # Embedding melonDS ("Option B")
 
-Status as of 2026-11-27: the embedded core **works**, the recolor mechanism is
+Status as of 2026-11-28: the embedded core **works**, the recolor mechanism is
 **proven end to end** against the real White 2 cartridge, and the core now runs
 as a **live, interactive emulator inside the Tauri app** — a dedicated thread
-at the DS's real frame rate, keyboard and touch input, and video in a window
-that has been seen rendering the game at 59.8 fps. Nothing in the existing
-RetroArch path (`retroarch_bridge.rs`, `live_driver.rs`, …) has been touched.
+at the DS's real frame rate, keyboard and touch input, audio, and video in the
+main Play workspace. While an embedded ROM is loaded, `live_driver` reads the
+same White 2 party, area, and enemy data from the emulator thread; RetroArch is
+used as a fallback when embedded melonDS is idle.
 
 This document records what was built, what was measured, and the shape of the
-remaining work. §§1–4 are the original crate; **§6 is the Emulator window**;
-§5 is the still-unstarted `live_driver` swap.
+remaining work. §§1–4 are the original crate; §5 describes the shared live
+data path; §6 describes the integrated Play workspace.
 
 ---
 
@@ -206,84 +207,61 @@ the submodule's working directory.
 
 ---
 
-## 5. Replacing RetroArch as `live_driver`'s data source
+## 5. Shared live data source (built)
 
-### 5.1 The shape of the change
+`live_driver::start_driver` polls once per second. When an embedded ROM is
+loaded, it reads the White 2 RAM regions through `EmuRunner`'s owner-thread
+command queue; otherwise it falls back to one fresh RetroArch UDP client for
+that tick. `RunState.source` reports `embedded`, `retroarch`, or `none` so the
+HUD identifies the source it is showing.
 
-`live_driver::start_driver` currently spawns a thread that, once a second,
-opens a fresh `RetroArchClient` and performs four reads (party count, party
-slots, trainer IDs, zone pointer, enemy slot). Every one of those is a
-`read_core_memory(addr, len)` against an ARM9 address.
+The embedded path batches party count/slots, trainer IDs, the main pointer, and
+the enemy slot in one bounded request. Pointer-derived area fields use a
+second bounded request. Batch limits are eight regions, at most 4096 bytes per
+region, and 8192 bytes total. The same party, area, and enemy decoders are used
+for both sources. The reads execute on the emulator-owning thread between
+frames; no other thread touches the melonDS instance.
 
-`mds_read_main_ram` takes the same ARM9 addresses and masks them with
-`MainRAMMask`, so **`white2_addresses`' constants work unchanged** — `PARTY_BASE`,
-`ENEMY_BASE`, `MAIN_POINTER_ADDR` and friends need no translation. That makes
-the swap a genuinely narrow one.
+When a loaded embedded session cannot be read on a tick, the dashboard reports
+it disconnected and retains its previous team snapshot; it does not silently
+mix in a RetroArch session. RetroArch is used only when no embedded ROM is
+loaded. The save identity (Trainer ID + Secret ID), run number, and timer
+remain keyed through the existing per-save persistence store.
 
-The clean seam is a trait with the two methods `live_driver` actually uses:
+### 5.1 What is shared now
 
-```rust
-pub trait MemorySource {
-    fn read(&self, addr: u32, len: usize) -> Option<Vec<u8>>;
-    fn write(&self, addr: u32, data: &[u8]) -> Option<()>;
-}
-```
+* **Live party, area, and enemy reads.** Existing White 2 address constants
+  work unchanged because both readers use ARM9 addresses.
+* **Run lifecycle.** Starting a run uses the active source's save identity;
+  the dashboard timer and `RunHeader` follow the same session.
+* **Variant reveal.** The existing encounter polling can now observe an enemy
+  from embedded melonDS as well as RetroArch.
+* **Controls and video.** The main window's Play view embeds `EmulatorView`
+  beside the run HUD. Keyboard/touch, speed, pause, save, and audio remain
+  owned by the embedded runner.
 
-`RetroArchClient` already satisfies it. Implement it for a handle to the
-embedded emulator, make `read_live_team` / `read_live_area` /
-`read_enemy_slot_0` generic over `&dyn MemorySource`, and the three read paths
-are source-agnostic. Keep both implementations: RetroArch remains useful as a
-fallback and as a cross-check while the embedded path is bedding in.
+### 5.2 Remaining limits
 
-### 5.2 Threading and ownership — **this part is now built**
+* Wild and trainer battles are not distinguished reliably; encounter rolls
+  can still trigger on a single-opponent trainer battle.
+* HP is not decoded from the current Gen 5 party structure, so detailed HP
+  tracking remains incomplete.
+* Run rules are stored but not enforced. Automatic battle palette selection
+  and recoloring are not wired to the encounter reveal yet.
+* Savestates are still not exposed through the shim; they would make battle
+  measurements repeatable without replaying the opening.
 
-The emulator thread described here exists: see **§6.1** for what was actually
-implemented and measured. `EmuRunner::read_main_ram(addr, len)` already takes
-ARM9 addresses and is the method a `MemorySource` impl would forward to, so
-the remaining work really is just the trait and making the three read paths
-generic over it.
+The two battle-time questions below still require a real battle: palette churn
+and whether OBJ extended palettes are enabled during the scene.
 
-Two notes for whoever does that:
+### 5.3 Saves and audio
 
-* The original sketch suggested publishing a per-frame **snapshot** of the
-  regions `live_driver` cares about instead of doing request/response, to
-  avoid stalling the emulator thread. The built runner does request/response
-  (`EmuCommand::ReadMainRam` with a reply channel, bounded by a timeout so a
-  wedged thread can never hang a Tauri handler). At one poll per second for a
-  few hundred bytes this is not measurable. Switch to snapshots only if the
-  polling rate rises a lot.
-* `live_driver` keeps its one-second tick, keeps `RunState.connected`, and
-  keeps the "if the read fails, leave the previous team alone" behaviour.
-  "Connected" simply becomes "the emulator thread has a ROM loaded and is
-  running" instead of "RetroArch answered" — which `EmuStatus.romLoaded` and
-  `EmuStatus.alive` already report.
-
-### 5.3 What changes for the user
-
-This is the part that is not a code problem. Today the user plays in RetroArch
-and Shimmerogue watches. With the embedded core, **the app becomes the
-emulator** — the user plays inside our window, with our input handling, against
-our save file. That is a real product decision, not an implementation detail:
-
-* **Input.** Built — see §6.2. Keyboard and touch work; gamepad support does
-  not exist yet, but `input::key_for_button_name` is the seam for it.
-* **Saves.** `mds_load_rom` takes a save path; the shim loads it as initial
-  SRAM and writes it back on `flush_save`. Existing RetroArch/melonDS `.sav`
-  files are raw save images and should load directly, but **verify this against
-  the user's actual save before asking them to trust it**, and never write to
-  the RetroArch save in place — copy it.
-* **Savestates.** `NDS::DoSavestate(Savestate*)` exists and is not yet exposed
-  through the shim. Worth adding early; it makes testing the battle-time
-  recolor path enormously easier than booting to a battle by hand every run.
-* **Audio.** The embedded runner drains interleaved stereo PCM from
-  `SPU::ReadOutput` and plays it through the default output device using
-  `cpal`. If no supported output device is available, emulation continues
-  silently and reports the reason to stderr.
-
-A reasonable transition is to keep both paths behind a setting: "watch
-RetroArch" (today's behaviour, no recolor) and "play in Shimmerogue"
-(embedded, with recolor). That also de-risks the rollout — if the embedded
-path misbehaves mid-run, the user isn't stranded.
+`mds_load_rom` takes an optional save path; the shim loads it as initial SRAM
+and writes it back on `flush_save`. Never point it at the only copy of a
+RetroArch save until compatibility has been verified. Audio is drained from
+`SPU::ReadOutput` and played through the default output device using `cpal`;
+without a supported device, emulation continues silently and reports the
+reason to stderr.
 
 ### 5.4 Where the recolor actually goes
 
@@ -319,12 +297,13 @@ real battle on screen:
 ---
 
 
-## 6. The Emulator window (built)
+## 6. The integrated Play workspace (built)
 
-The game now runs inside the app: `app/src-tauri/src/embedded/` plus an
-Emulator window in the existing SvelteKit bundle. Open it from the main
-panel's **🎮 Emulator** button, or set `SHIMMEROGUE_AUTOSTART_EMU=1` to have
-it open and boot `$SHIMMEROGUE_ROM` at startup.
+The game now runs beside the run dashboard in the main window. Choose **Play**
+in the top bar, enter a ROM path (or set `$SHIMMEROGUE_ROM`), optionally point
+to a copied save, and boot. The `emu` window label and
+`SHIMMEROGUE_AUTOSTART_EMU=1` remain available for standalone development and
+proof runs.
 
 ```
 app/src-tauri/src/embedded/
@@ -332,7 +311,7 @@ app/src-tauri/src/embedded/
   mod.rs        what this is and how it relates to the RetroArch path
   input.rs      keyboard/button token -> DS key mask (pure, unit-tested)
   runner.rs     the emulator thread, frame pacing, the framebuffer double buffer
-  commands.rs   the emu_* Tauri commands and the Emulator window
+  commands.rs   the emu_* Tauri commands and optional standalone Emulator window
 app/src/lib/emu.ts                           typed client + frame decoding
 app/src/lib/components/emu/EmulatorView.svelte   the window itself
 app/src-tauri/examples/embedded_emu_proof.rs the end-to-end proof (needs a ROM)

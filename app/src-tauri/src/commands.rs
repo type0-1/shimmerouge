@@ -63,7 +63,7 @@ fn start_run_state(
     let mut persisted = state.persistence.lock().unwrap();
     let mut run = state.run.lock().unwrap();
     if !run.connected {
-        return Err("Connect a live RetroArch save before starting a run.".into());
+        return Err("Connect to a White 2 game before starting a run.".into());
     }
 
     let save_key = persisted
@@ -88,6 +88,7 @@ fn start_run_state(
 
     run.run_number = run_number;
     run.mode = setup.mode;
+    run.started = true;
     run.timer_seconds = 0;
     run.currency = 0;
     run.is_golden_run = false;
@@ -302,6 +303,7 @@ mod tests {
 
         assert_eq!(result.run.run_number, 4);
         assert_eq!(result.run.mode, RunMode::Custom);
+        assert!(result.run.started);
         assert_eq!(result.run.timer_seconds, 0);
         assert_eq!(result.run.currency, 0);
         assert!(!result.run.is_golden_run);
@@ -347,6 +349,6 @@ mod tests {
 
         let error = start_run_state(&state, &driver, RunSetup::default()).unwrap_err();
 
-        assert!(error.contains("Connect a live RetroArch save"));
+        assert!(error.contains("Connect to a White 2 game"));
     }
 }

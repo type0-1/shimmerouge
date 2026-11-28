@@ -1,7 +1,11 @@
 <script lang="ts">
   import type { RunState } from "$lib/types";
+  import { startRun } from "$lib/stores/appStore";
+  import { loadRunSetup } from "$lib/runSetup";
 
   let { run }: { run: RunState | null } = $props();
+  let starting = $state(false);
+  let startError = $state("");
 
   function formatTimer(totalSeconds: number): string {
     const h = Math.floor(totalSeconds / 3600);
@@ -12,6 +16,26 @@
   }
 
   const modeLabel: Record<string, string> = { classic: "Classic", chaos: "Chaos", custom: "Custom" };
+  const connectionLabel = $derived(
+    !run?.connected ? "Waiting for game" : run.started ? "Playing" : "Game ready",
+  );
+
+  async function beginRun() {
+    if (!run?.connected || run.started || starting) return;
+    starting = true;
+    startError = "";
+    const setup = loadRunSetup() ?? {
+      mode: run.mode,
+      customRules: { oneEncounterPerArea: true, permadeath: true, levelCap: true },
+    };
+    try {
+      await startRun(setup);
+    } catch (error) {
+      startError = typeof error === "string" ? error : "Could not start the run.";
+    } finally {
+      starting = false;
+    }
+  }
 </script>
 
 {#if run}
@@ -20,10 +44,15 @@
     <div class="row-1">
       <span class="run-number">Run #{run.runNumber}</span>
       <span class="mode">{modeLabel[run.mode] ?? run.mode}</span>
-      <span class="conn" class:live={run.connected} title={run.connected ? "Connected to RetroArch" : "Waiting for RetroArch + White 2..."}>
+      <span class="conn" class:live={run.connected} role="status" aria-live="polite">
         <span class="conn-dot"></span>
-        {run.connected ? "Live" : "Waiting for game"}
+        {connectionLabel}
       </span>
+      {#if !run.started}
+        <button class="start-run" type="button" disabled={!run.connected || starting} onclick={beginRun}>
+          {starting ? "Starting…" : "Start run"}
+        </button>
+      {/if}
       {#if run.isGoldenRun}<span class="golden-badge">✦ Golden Run</span>{/if}
     </div>
     <div class="row-2">
@@ -41,6 +70,7 @@
       </span>
     </div>
   </header>
+  {#if startError}<p class="start-error" role="alert">{startError}</p>{/if}
 {/if}
 
 <style>
@@ -98,6 +128,35 @@
     border: 1px solid var(--border);
     border-radius: 999px;
     padding: 1px 8px;
+  }
+
+  .start-run {
+    border: 1px solid var(--tier-stormborn);
+    border-radius: var(--radius-sm);
+    padding: 3px 8px;
+    background: var(--tier-stormborn);
+    color: #07151b;
+    font: inherit;
+    font-size: 10px;
+    font-weight: 700;
+  }
+
+  .start-run:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+  }
+
+  .start-run:focus-visible {
+    outline: 2px solid var(--text-0);
+    outline-offset: 2px;
+  }
+
+  .start-error {
+    margin: 0;
+    padding: 4px 14px;
+    background: var(--bg-1);
+    color: var(--danger);
+    font-size: 10px;
   }
 
   .conn {

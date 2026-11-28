@@ -1,8 +1,7 @@
 // Client for the embedded melonDS core (the `emu_*` Tauri commands).
 //
-// Deliberately separate from `appStore.ts`: that file is the RetroArch-backed
-// live panel, this is the embedded emulator, and the two share no state. The
-// only thing they have in common is the `invoke` import.
+// Emulator controls and video transport. Live game data from the embedded
+// core is decoded by the Rust live driver and emitted through appStore events.
 
 import { invoke } from "@tauri-apps/api/core";
 

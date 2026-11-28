@@ -15,10 +15,10 @@
         "label": "main",
         "title": "Shimmerogue",
         "url": "/",
-        "width": 420,
-        "height": 860,
-        "minWidth": 260,
-        "minHeight": 500,
+        "width": 1360,
+        "height": 900,
+        "minWidth": 820,
+        "minHeight": 620,
         "resizable": true
       }
     ],

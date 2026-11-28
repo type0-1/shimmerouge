@@ -1,20 +1,16 @@
-//! Replaces the mock ticker with real reads from a running RetroArch +
-//! melonDS session. Ticks once a second and attempts a live party read via
-//! `retroarch_bridge` + `white2_addresses` + `gen5_party`, plus a wild-battle
-//! check that rolls a real variant (`rules_engine`) the moment a new wild
-//! encounter's enemy Pokemon shows up.
+//! Ticks once a second and reads the active White 2 session: the embedded
+//! melonDS core when a ROM is loaded, otherwise RetroArch over UDP. The same
+//! `white2_addresses` + `gen5_party` decoding and wild-battle variant path is
+//! used for both sources.
 //!
 //! The run timer advances only after a run is started and a live read
 //! succeeds. `RunState.connected` is emitted every tick regardless, letting
 //! the UI show "waiting for game" before a run or during a connection loss.
 //!
-//! If RetroArch isn't running or isn't reachable, the read simply fails for
-//! that tick and the previous team state is left alone - no flicker to an
-//! all-empty team just because of a transient hiccup. There is no retained
-//! connection: each tick opens a fresh UDP "connection" (cheap - UDP has no
-//! handshake), which sidesteps having to detect/recover a stale socket. The
-//! party read, area read, and wild-battle check all share that one
-//! connection per tick rather than each opening their own.
+//! If the active source can't be read for a tick, the previous team state is
+//! left alone - no flicker to an all-empty team just because of a transient
+//! hiccup. RetroArch uses one fresh UDP socket per tick; embedded RAM reads
+//! are batched through the emulator-owning thread.
 //!
 //! The run number/timer are also tied to *which save file* is loaded (by
 //! Trainer ID + Secret ID, see `white2_addresses::TRAINER_IDS`) via
@@ -24,6 +20,7 @@
 
 use tauri::{AppHandle, Emitter, Manager};
 
+use crate::embedded::commands::EmuState;
 use crate::gen5_party::{PARTY_SLOT_STRIDE, PartyPokemon, decrypt_party_pokemon};
 use crate::mock;
 use crate::persistence;
@@ -31,7 +28,7 @@ use crate::retroarch_bridge::RetroArchClient;
 use crate::rules_engine::{self, OddsTable};
 use crate::state::{AppState, LOG_CAP};
 use crate::types::{
-    AreaState, LogEntry, LogKind, SlotStatus, TeamSlot, VariantReveal, VariantTier,
+    AreaState, LiveSource, LogEntry, LogKind, SlotStatus, TeamSlot, VariantReveal, VariantTier,
 };
 use crate::white2_addresses::{
     CURRENT_ZONE_OFFSET, ENEMY_BASE, MAIN_POINTER_ADDR, PARENT_ZONE_OFFSET, PARTY_BASE,
@@ -41,6 +38,50 @@ use crate::white2_zones::area_name;
 
 const RETROARCH_ADDR: &str = "127.0.0.1:55355";
 const PARTY_SIZE: usize = 6;
+const PARTY_REGION_LEN: u32 = 4 + (PARTY_SIZE * PARTY_SLOT_STRIDE) as u32;
+
+struct EmbeddedTick {
+    party: (Vec<TeamSlot>, (u16, u16)),
+    area: Option<AreaState>,
+    enemy: Option<(u32, PartyPokemon)>,
+}
+
+fn read_embedded_tick(emu: &EmuState) -> Option<EmbeddedTick> {
+    let regions = [
+        (PARTY_COUNT, PARTY_REGION_LEN),
+        (TRAINER_IDS, 4),
+        (MAIN_POINTER_ADDR, 4),
+        (ENEMY_BASE, PARTY_SLOT_STRIDE as u32),
+    ];
+    let mut blocks = emu.read_main_ram_batch(&regions).ok()?.into_iter();
+    let party_region = blocks.next()?;
+    let ids = blocks.next()?;
+    let pointer = blocks.next()?;
+    let enemy_bytes = blocks.next()?;
+
+    let count = *party_region.first()? as usize;
+    let party_bytes = party_region.get(4..)?;
+    let party = assemble_live_team(count, &ids, |slot| {
+        let start = slot.checked_mul(PARTY_SLOT_STRIDE)?;
+        let end = start.checked_add(PARTY_SLOT_STRIDE)?;
+        Some(party_bytes.get(start..end)?.to_vec())
+    })?;
+
+    let area = read_embedded_area(emu, &pointer);
+    let enemy = decode_enemy_slot_0(&enemy_bytes);
+    Some(EmbeddedTick { party, area, enemy })
+}
+
+fn read_embedded_area(emu: &EmuState, pointer_bytes: &[u8]) -> Option<AreaState> {
+    let main_ptr = u32::from_le_bytes(pointer_bytes.try_into().ok()?);
+    let base = 0x0200_0000u32.wrapping_add(main_ptr & 0x00FF_FFFF);
+    let regions = [
+        (base.wrapping_add(CURRENT_ZONE_OFFSET), 2),
+        (base.wrapping_add(PARENT_ZONE_OFFSET), 2),
+    ];
+    let mut blocks = emu.read_main_ram_batch(&regions).ok()?.into_iter();
+    decode_live_area(&blocks.next()?, &blocks.next()?)
+}
 
 pub fn start_driver(app: AppHandle) {
     let store_path = persistence::store_path(&app);
@@ -67,13 +108,30 @@ pub fn start_driver(app: AppHandle) {
             std::thread::sleep(std::time::Duration::from_secs(1));
 
             let state = app.state::<AppState>();
-            let client = RetroArchClient::connect(RETROARCH_ADDR).ok();
-            let read = client.as_ref().and_then(read_live_team);
+            let emu = app.state::<EmuState>();
+            let embedded_active = emu.is_rom_loaded();
+            let embedded_tick = embedded_active.then(|| read_embedded_tick(&emu)).flatten();
+            let client = (!embedded_active)
+                .then(|| RetroArchClient::connect(RETROARCH_ADDR).ok())
+                .flatten();
+            let read = if embedded_active {
+                embedded_tick.as_ref().map(|tick| tick.party.clone())
+            } else {
+                client.as_ref().and_then(read_live_team)
+            };
             let connected = read.is_some();
+            let source = if embedded_active {
+                LiveSource::Embedded
+            } else if connected {
+                LiveSource::RetroArch
+            } else {
+                LiveSource::None
+            };
 
             let mut persisted = state.persistence.lock().unwrap();
             let mut run = state.run.lock().unwrap();
             run.connected = connected;
+            run.source = source;
 
             if let Some((team, (trainer_id, secret_id))) = read {
                 let key = persistence::save_key(trainer_id, secret_id);
@@ -86,14 +144,12 @@ pub fn start_driver(app: AppHandle) {
                     run.run_number = record.run_number;
                     run.timer_seconds = record.timer_seconds;
                     run.mode = record.setup.mode;
+                    run.started = record.started;
                     persisted.current_save_key = Some(key.clone());
                 }
 
                 if let Some(record) = persisted.store.saves.get_mut(&key) {
-                    if record.started {
-                        run.timer_seconds += 1;
-                        record.timer_seconds = run.timer_seconds;
-                    }
+                    tick_run_timer(&mut run, record);
                 }
                 if let Some(path) = &persisted.store_path {
                     persistence::save(path, &persisted.store);
@@ -112,35 +168,65 @@ pub fn start_driver(app: AppHandle) {
                 let _ = app.emit("run:update", run_snapshot);
             }
 
-            match &client {
-                Some(client) => {
-                    if let Some(area) = read_live_area(client) {
+            if embedded_active {
+                if let Some(snapshot) = embedded_tick {
+                    if let Some(area) = snapshot.area {
                         *state.area.lock().unwrap() = area.clone();
                         let _ = app.emit("area:update", area);
                     }
-                    check_wild_encounter(&app, &state, client, &mut last_enemy_pid);
+                    check_wild_encounter_data(&app, &state, snapshot.enemy, &mut last_enemy_pid);
+                } else {
+                    last_enemy_pid = 0;
                 }
-                None => last_enemy_pid = 0,
+            } else if let Some(client) = &client {
+                if let Some(area) = read_live_area(client) {
+                    *state.area.lock().unwrap() = area.clone();
+                    let _ = app.emit("area:update", area);
+                }
+                let enemy = read_enemy_slot_0(client);
+                check_wild_encounter_data(&app, &state, enemy, &mut last_enemy_pid);
+            } else {
+                last_enemy_pid = 0;
             }
         }
     });
+}
+
+fn tick_run_timer(run: &mut crate::types::RunState, record: &mut persistence::SaveRunRecord) {
+    run.started = record.started;
+    if record.started {
+        run.timer_seconds += 1;
+        record.timer_seconds = run.timer_seconds;
+    }
 }
 
 /// Reads the live team and the current save's Trainer ID/Secret ID using an
 /// already-open connection. Both have to succeed for this to count as a
 /// usable live read.
 fn read_live_team(client: &RetroArchClient) -> Option<(Vec<TeamSlot>, (u16, u16))> {
-    let count = client.read_core_memory(PARTY_COUNT, 1).ok()?[0] as usize;
+    let count = *client.read_core_memory(PARTY_COUNT, 1).ok()?.first()? as usize;
+    let ids_raw = client.read_core_memory(TRAINER_IDS, 4).ok()?;
+    assemble_live_team(count, &ids_raw, |slot| {
+        if slot >= count {
+            return None;
+        }
+        let addr = PARTY_BASE + (slot * PARTY_SLOT_STRIDE) as u32;
+        client.read_core_memory(addr, PARTY_SLOT_STRIDE).ok()
+    })
+}
 
+fn assemble_live_team(
+    count: usize,
+    ids_raw: &[u8],
+    mut read_slot: impl FnMut(usize) -> Option<Vec<u8>>,
+) -> Option<(Vec<TeamSlot>, (u16, u16))> {
+    if count > PARTY_SIZE || ids_raw.len() < 4 {
+        return None;
+    }
     let mut team = Vec::with_capacity(PARTY_SIZE);
     for slot in 0..PARTY_SIZE {
-        let in_party = slot < count;
-        let decoded = if in_party {
-            let addr = PARTY_BASE + (slot * PARTY_SLOT_STRIDE) as u32;
-            client
-                .read_core_memory(addr, PARTY_SLOT_STRIDE)
-                .ok()
-                .and_then(|raw| decrypt_party_pokemon(&raw))
+        let decoded = if slot < count {
+            read_slot(slot).and_then(|raw| decrypt_party_pokemon(&raw))
         } else {
             None
         };
@@ -182,7 +268,6 @@ fn read_live_team(client: &RetroArchClient) -> Option<(Vec<TeamSlot>, (u16, u16)
         });
     }
 
-    let ids_raw = client.read_core_memory(TRAINER_IDS, 4).ok()?;
     let trainer_id = u16::from_le_bytes([ids_raw[0], ids_raw[1]]);
     let secret_id = u16::from_le_bytes([ids_raw[2], ids_raw[3]]);
 
@@ -205,9 +290,12 @@ fn read_live_area(client: &RetroArchClient) -> Option<AreaState> {
     let parent_bytes = client
         .read_core_memory(base.wrapping_add(PARENT_ZONE_OFFSET), 2)
         .ok()?;
+    decode_live_area(&current_bytes, &parent_bytes)
+}
+
+fn decode_live_area(current_bytes: &[u8], parent_bytes: &[u8]) -> Option<AreaState> {
     let current_zone = u16::from_le_bytes(current_bytes.try_into().ok()?);
     let parent_zone = u16::from_le_bytes(parent_bytes.try_into().ok()?);
-
     // A stray read during research landed on an implausible, clearly-garbage
     // value (not a real zone id - see white2_addresses.rs) right after
     // connecting, most likely mid-menu/mid-transition. Discard anything far
@@ -244,6 +332,10 @@ fn read_enemy_slot_0(client: &RetroArchClient) -> Option<(u32, PartyPokemon)> {
     let raw = client
         .read_core_memory(ENEMY_BASE, PARTY_SLOT_STRIDE)
         .ok()?;
+    decode_enemy_slot_0(&raw)
+}
+
+fn decode_enemy_slot_0(raw: &[u8]) -> Option<(u32, PartyPokemon)> {
     if raw.len() != PARTY_SLOT_STRIDE {
         return None;
     }
@@ -275,13 +367,13 @@ fn read_enemy_slot_0(client: &RetroArchClient) -> Option<(u32, PartyPokemon)> {
 /// garbage, so `read_enemy_slot_0` returns `None`, `last_enemy_pid` resets to
 /// 0, and the real struct (present a tick later) is picked up as a "new"
 /// encounter on the very next poll instead.
-fn check_wild_encounter(
+fn check_wild_encounter_data(
     app: &AppHandle,
     state: &AppState,
-    client: &RetroArchClient,
+    enemy: Option<(u32, PartyPokemon)>,
     last_enemy_pid: &mut u32,
 ) {
-    let Some((pid, mon)) = read_enemy_slot_0(client) else {
+    let Some((pid, mon)) = enemy else {
         *last_enemy_pid = 0;
         return;
     };
@@ -324,4 +416,57 @@ fn check_wild_encounter(
     }
     drop(log);
     let _ = app.emit("log:append", entry);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn empty_party_snapshot_keeps_trainer_identity_and_six_slots() {
+        let ids = [0x48, 0xC5, 0xA4, 0x12];
+        let (team, trainer) = assemble_live_team(0, &ids, |_| {
+            panic!("empty party must not request a party slot")
+        })
+        .unwrap();
+
+        assert_eq!(trainer, (0xC548, 0x12A4));
+        assert_eq!(team.len(), PARTY_SIZE);
+        assert!(team.iter().all(|slot| slot.status == SlotStatus::Empty));
+    }
+
+    #[test]
+    fn invalid_party_count_or_trainer_id_length_is_rejected() {
+        assert!(assemble_live_team(7, &[0; 4], |_| None).is_none());
+        assert!(assemble_live_team(0, &[0; 3], |_| None).is_none());
+    }
+
+    #[test]
+    fn embedded_and_retroarch_area_bytes_share_the_same_decoder() {
+        let area = decode_live_area(&427u16.to_le_bytes(), &427u16.to_le_bytes()).unwrap();
+        assert_eq!(area.area_name, "Aspertia City");
+        assert!(decode_live_area(&2001u16.to_le_bytes(), &427u16.to_le_bytes()).is_none());
+    }
+
+    #[test]
+    fn timer_waits_for_start_then_advances_and_persists_each_live_tick() {
+        let mut run = crate::state::AppState::default().run.into_inner().unwrap();
+        let mut record = persistence::SaveRunRecord {
+            run_number: 1,
+            timer_seconds: 0,
+            first_seen_unix: 1,
+            started: false,
+            setup: crate::types::RunSetup::default(),
+        };
+
+        tick_run_timer(&mut run, &mut record);
+        assert!(!run.started);
+        assert_eq!(run.timer_seconds, 0);
+
+        record.started = true;
+        tick_run_timer(&mut run, &mut record);
+        assert!(run.started);
+        assert_eq!(run.timer_seconds, 1);
+        assert_eq!(record.timer_seconds, 1);
+    }
 }

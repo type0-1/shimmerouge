@@ -13,12 +13,14 @@ export type VariantTier =
 export interface RunState {
   runNumber: number;
   mode: "classic" | "chaos" | "custom";
+  source: "none" | "retroarch" | "embedded";
+  started: boolean;
   heatLevel: number;
   timerSeconds: number;
   currency: number;
   isGoldenRun: boolean;
-  /** Whether the live memory bridge can currently reach RetroArch + the
-   * running game. `timerSeconds` advances only for a started run while this is true. */
+  /** Whether the current source can read the game. `source` identifies it;
+   * the timer advances only for a started run while this is true. */
   connected: boolean;
 }
 

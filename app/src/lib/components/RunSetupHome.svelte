@@ -92,7 +92,7 @@
   <header class="intro">
     <p class="eyebrow">FIRST RUN SETUP</p>
     <h1 id="home-title">Set up your run</h1>
-    <p class="intro-copy">Choose your rules, then connect the White 2 session you want to play.</p>
+    <p class="intro-copy">Choose your rules, then open White 2 in Shimmerogue.</p>
   </header>
 
   <section class="steps" aria-label="Getting started">
@@ -100,13 +100,13 @@
       <span class="step-index">01</span>
       <div class="step-content">
         <div class="step-title-row">
-          <h2>Open White 2 in RetroArch</h2>
+          <h2>Boot White 2 in Shimmerogue</h2>
           <span class="connection" class:live={connected} role="status" aria-live="polite" aria-atomic="true">
             <span class="connection-dot"></span>
             {connected ? "Connected" : "Waiting"}
           </span>
         </div>
-        <p>Use the melonDS DS core and enable Network Commands. Shimmerogue will show Connected when it can read the game.</p>
+        <p>Choose Play in the top bar, select your ROM and an optional copied save, then boot it. The run dashboard follows your game.</p>
       </div>
     </div>
 
@@ -177,15 +177,15 @@
     <div class="step">
       <span class="step-index">03</span>
       <div class="step-content">
-        <h2>Play from RetroArch</h2>
-        <p>The main panel watches this RetroArch session. The separate Emulator window is not connected to the run yet.</p>
+        <h2>Play in one workspace</h2>
+        <p>The game and run dashboard share the same session. A connected RetroArch game is used when Shimmerogue is not running a game.</p>
       </div>
     </div>
   </section>
 
   <footer class="home-footer">
     <p id="run-setup-status" class="setup-note" aria-live="polite">
-      {message || "Connect a live save to start. Gameplay rule enforcement is still in development."}
+      {message || "Connect White 2 to start a run. Gameplay rule enforcement is still in development."}
     </p>
     <div class="actions">
       <button class="continue-btn" type="button" onclick={onContinue}>
@@ -199,7 +199,7 @@
         type="button"
         disabled={!connected || starting}
         aria-describedby="run-setup-status"
-        title={connected ? "Start a run for the connected save" : "Connect White 2 in RetroArch first"}
+        title={connected ? "Start a run for the connected White 2 save" : "Start White 2 in Shimmerogue or connect a game first"}
         onclick={beginRun}
       >
         {starting ? "Starting…" : "Start run"}

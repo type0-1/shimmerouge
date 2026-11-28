@@ -35,9 +35,8 @@ use super::runner::{EmuRunner, FRAME_HEIGHT, FRAME_WIDTH, GpuProbe, PaletteOverr
 /// examples and ROM integration tests already use.
 pub const ROM_ENV_VAR: &str = "SHIMMEROGUE_ROM";
 
-/// Managed state for the embedded path. Separate from `AppState` on purpose:
-/// nothing in the existing RetroArch-backed state touches this, and nothing
-/// here touches that.
+/// Owns the embedded emulator runner and held input. The live driver reads
+/// RAM through this API and publishes decoded game state into `AppState`.
 #[derive(Default)]
 pub struct EmuState {
     /// `None` until `emu_start` spawns the thread.
@@ -54,6 +53,18 @@ impl EmuState {
             .unwrap()
             .clone()
             .ok_or_else(|| "the embedded emulator has not been started".to_string())
+    }
+
+    pub fn is_rom_loaded(&self) -> bool {
+        self.runner
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|runner| runner.shared().rom_loaded())
+    }
+
+    pub fn read_main_ram_batch(&self, regions: &[(u32, u32)]) -> Result<Vec<Vec<u8>>, String> {
+        self.runner()?.read_main_ram_batch(regions)
     }
 }
 

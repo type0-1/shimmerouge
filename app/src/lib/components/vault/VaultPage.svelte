@@ -8,6 +8,8 @@
   import UnlockTree from "$lib/components/vault/UnlockTree.svelte";
   import RecordsPanel from "$lib/components/vault/RecordsPanel.svelte";
 
+  let { embedded = false }: { embedded?: boolean } = $props();
+
   let data = $state<VaultData | null>(null);
   let loading = $state(true);
 
@@ -20,7 +22,7 @@
   onMount(load);
 </script>
 
-<div class="vault-window">
+<div class="vault-window" class:embedded>
   <header>
     <h1>The Vault</h1>
     <button class="refresh" onclick={load}>⟳ Refresh</button>
@@ -47,6 +49,13 @@
     min-height: 100vh;
     background: var(--bg-0);
     padding: 20px 28px 40px;
+  }
+
+  .vault-window.embedded {
+    height: 100%;
+    min-height: 0;
+    overflow-y: auto;
+    padding: 14px;
   }
 
   header {
@@ -84,6 +93,15 @@
     display: grid;
     grid-template-columns: 2fr 1fr;
     gap: 28px;
+  }
+
+  .vault-window.embedded .body {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0;
+  }
+
+  .vault-window.embedded .col.narrow {
+    min-width: 0;
   }
 
   .col.narrow {

@@ -19,8 +19,8 @@ Transport: Tauri's event system. Rust → frontend is `emit`/`listen` (push). Fr
 | `variant:reveal` | `VariantReveal` | A variant roll resolves on a wild encounter |
 | `draft:open` | `DraftChoice` | Badge earned, draft starts (game pauses) |
 | `draft:resolved` | `{ pickedCardId: string }` | Player picks a card (game unpauses) |
-| `warning:show` | `RuleWarning` | A rule is about to break (game freezes) |
-| `warning:cleared` | `{}` | Warning acknowledged (game unfreezes) |
+| `warning:show` | `RuleWarning` | A rule is about to break; shown in both dashboard and Emulator windows |
+| `warning:cleared` | `{}` | Warning acknowledged in either window and dismissed in both |
 | `run:over` | `RunSummary` | Team wipe, too many strikes, or Champion beaten |
 
 ## Pull commands (frontend → Rust, `invoke`)
@@ -50,11 +50,13 @@ type VariantTier =
 interface RunState {
   runNumber: number;
   mode: "classic" | "chaos" | "custom";
+  source: "none" | "retroarch" | "embedded";
+  started: boolean;
   heatLevel: number;
   timerSeconds: number;
   currency: number;
   isGoldenRun: boolean;
-  connected: boolean; // true iff the live bridge can currently reach RetroArch + the game; timerSeconds advances only for a started run while true
+  connected: boolean; // true iff the active source can read the game; source identifies embedded melonDS or RetroArch; timerSeconds advances only for a started run while true
 }
 
 interface RunSetup {
@@ -153,7 +155,8 @@ interface VaultData {
 ---
 
 ## Open items
-- Exact `RuleWarning` → in-game toast text duplication (the brief shows the same message appearing in both the game window overlay and the panel) — out of scope for this contract, handled by the backend's game-window-overlay effect separately.
+- Whether freeze-severity warnings should also pause embedded emulation is still open; the shared UI currently displays and acknowledges the warning but does not control emulator pause state.
 
 ## Resolved decisions
 - The backend owns the run timer and emits `run:update` once per second; the frontend does not maintain an independent authoritative clock.
+- The exact same `RuleWarning.message` is shown in both windows. Acknowledging either overlay emits `warning:cleared` app-wide, dismissing both.

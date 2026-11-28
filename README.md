@@ -1,19 +1,22 @@
 # Shimmerogue
 
-A desktop companion for Pokémon White 2 challenge runs. The app combines a
-RetroArch memory bridge, run setup and tracking, and an embedded melonDS
-emulator with audio.
+A desktop companion for Pokémon White 2 challenge runs. Its main Play workspace
+combines an embedded melonDS emulator, run setup, and a live dashboard.
 
 ## Current status
 
-- The dashboard reads party, area, and encounter data from RetroArch.
-- The embedded Emulator window can boot and play a ROM, with keyboard/touch
-	input, save handling, speed controls, and audio output.
+- The main Play workspace embeds melonDS beside the run dashboard.
+- The Play sidebar can switch between the live dashboard and the Vault without
+  leaving the game.
+- The dashboard reads party, area, and encounter data from the embedded core
+  while a ROM is loaded, and falls back to RetroArch when it is idle.
+- The embedded player supports keyboard/touch input, save handling, speed
+  controls, and audio output.
 - Run setup is stored per save and starting a run resets its run-scoped state.
-- The RetroArch dashboard and embedded Emulator are currently separate session
-	sources. Playing in the embedded Emulator does not yet update the dashboard.
-- Selected Nuzlocke rules and automatic battle recoloring are not enforced or
-	connected to the embedded session yet.
+- When a game is connected but no run is active, use **Start run** in the HUD;
+  the timer advances while that run remains connected.
+- Selected Nuzlocke rules are not enforced yet, and automatic battle
+	recoloring is not wired to the embedded session.
 
 ## Requirements
 
@@ -32,11 +35,11 @@ npm install
 npm run tauri dev
 ```
 
-The dashboard's live game data currently comes from RetroArch running White 2
-with the melonDS DS core and Network Commands enabled. The embedded Emulator is
-opened separately from the dashboard. Set `SHIMMEROGUE_ROM` to a ROM path to
-prefill its ROM field; saves are not written unless a save path is explicitly
-provided.
+Choose **Play** in the main window to boot a ROM in the embedded workspace.
+Set `SHIMMEROGUE_ROM` to prefill the ROM field. Saves are not written unless a
+save path is explicitly provided. When no embedded ROM is loaded, the dashboard
+can read from RetroArch running White 2 with the melonDS DS core and Network
+Commands enabled.
 
 ## Checks
 

@@ -177,19 +177,19 @@ Steps:
 - Faints are permadeath by default. A scarce, explicitly earned revive effect is the only exception.
 - A run covers the full main story through the Champion, with badges as progress milestones.
 - Keep the six current tier names and their relative rarity gaps. Baseline odds are 1/125, 1/625, 1/3,125, 1/6,250, 1/12,500 and 1/62,500 respectively, for 1.0176% combined.
-- Use the Tauri + SvelteKit app with embedded melonDS for playable sessions; keep the RetroArch bridge as the existing live data path until its replacement is ready.
+- Use the Tauri + SvelteKit app with embedded melonDS as the primary Play workspace and live data source; retain RetroArch as a fallback while the embedded player is idle.
 - The backend owns run time and emits `run:update` once per second; the frontend does not keep an independent authoritative clock.
 
-### Unblocked work (frontend-only)
-These tasks can proceed before the embedded emulator becomes a dashboard data source. They must not imply that embedded gameplay is already synchronized with the run HUD.
+### Frontend support tasks (completed)
+These independent UI tasks are complete and support the integrated Play workspace.
 
 - [x] **Separate player controls from diagnostics.** Move GPU palette flood/probe tools out of the normal Emulator controls into an explicit developer-only diagnostics area. Keep pause, speed, input, and save actions in the player-facing surface.
 - [x] **Persist view preferences.** Remember dashboard compact mode and Emulator canvas scale across app restarts using local UI storage; no backend or run-state changes are needed.
 - [x] **Accessibility pass.** Verify keyboard focus, readable status changes, accessible names, and reduced-motion behavior across the setup screen and Emulator controls.
-- [ ] **Resolve warning presentation copy.** Decide whether a rule warning should be repeated in both the dashboard and game window, and finalize the user-facing wording. The event contract currently leaves this open.
+- [x] **Resolve warning presentation.** The same rule warning appears in both the dashboard and Emulator window; acknowledging it in either window clears it in both.
 
-### Defer until session unification
-Embedded game telemetry in the dashboard, starting a run from an embedded save, dashboard pause/speed controls, and automatic battle recoloring all depend on the shared game-session source. Keep these together as one cross-layer task rather than building a second, partially connected dashboard path.
+### Remaining cross-layer work
+The embedded game now feeds the dashboard and run timer, and both are shown in one Play workspace. Rule enforcement, battle-proven palette targeting, and automatic variant recoloring remain dependent on further game-state and renderer validation.
  
 ## 8. Constraints and notes
 - Legal: use a White 2 copy dumped from my own cartridge; never commit ROMs, BIOS/firmware files, or save files to the repo. Add them to `.gitignore`.

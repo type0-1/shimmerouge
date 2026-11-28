@@ -59,6 +59,8 @@ pub const FRAME_BYTES: usize = FRAME_WIDTH * FRAME_HEIGHT * 4;
 
 /// Bytes the [`EmuShared::encode_frame`] header occupies ahead of the pixels.
 pub const FRAME_HEADER_BYTES: usize = 16;
+const MAX_RAM_BATCH_REGIONS: usize = 8;
+const MAX_RAM_BATCH_BYTES: u32 = 8192;
 
 /// How long the thread blocks waiting for a command when there is nothing to
 /// emulate. Short enough that `emu_start` feels instant, long enough that an
@@ -271,6 +273,10 @@ pub enum EmuCommand {
         len: u32,
         reply: Sender<Result<Vec<u8>, String>>,
     },
+    ReadMainRamBatch {
+        regions: Vec<(u32, u32)>,
+        reply: Sender<Result<Vec<Vec<u8>>, String>>,
+    },
     /// Reads `GPU::Palette`. Needed from outside the thread to verify that a
     /// cleared override really put the original bytes back.
     ReadPalette {
@@ -446,6 +452,17 @@ impl EmuRunner {
     pub fn read_main_ram(&self, addr: u32, len: u32) -> Result<Vec<u8>, String> {
         self.request(
             |reply| EmuCommand::ReadMainRam { addr, len, reply },
+            Duration::from_secs(5),
+        )?
+    }
+
+    pub fn read_main_ram_batch(&self, regions: &[(u32, u32)]) -> Result<Vec<Vec<u8>>, String> {
+        validate_ram_batch(regions)?;
+        self.request(
+            |reply| EmuCommand::ReadMainRamBatch {
+                regions: regions.to_vec(),
+                reply,
+            },
             Duration::from_secs(5),
         )?
     }
@@ -833,6 +850,17 @@ fn handle_command(
             let _ = reply.send(result);
         }
 
+        EmuCommand::ReadMainRamBatch { regions, reply } => {
+            let result = match state.emu.as_ref() {
+                Some(emu) => regions
+                    .into_iter()
+                    .map(|(addr, len)| emu.main_ram(addr, len).map_err(|e| e.to_string()))
+                    .collect(),
+                None => Err("no ROM loaded".to_string()),
+            };
+            let _ = reply.send(result);
+        }
+
         EmuCommand::ReadPalette { offset, len, reply } => {
             let result = match state.emu.as_ref() {
                 Some(emu) => emu.palette(offset, len).map_err(|e| e.to_string()),
@@ -867,6 +895,26 @@ fn handle_command(
         }
     }
     true
+}
+
+fn validate_ram_batch(regions: &[(u32, u32)]) -> Result<(), String> {
+    if regions.is_empty() || regions.len() > MAX_RAM_BATCH_REGIONS {
+        return Err(format!(
+            "RAM batch must contain 1..={MAX_RAM_BATCH_REGIONS} regions"
+        ));
+    }
+    let total_bytes = regions.iter().try_fold(0u32, |total, (_, len)| {
+        if *len == 0 || *len > 4096 {
+            return None;
+        }
+        total.checked_add(*len)
+    });
+    match total_bytes {
+        Some(total) if total <= MAX_RAM_BATCH_BYTES => Ok(()),
+        _ => Err(format!(
+            "RAM batch regions must be 1..=4096 bytes each and total at most {MAX_RAM_BATCH_BYTES} bytes"
+        )),
+    }
 }
 
 fn drain_audio(
@@ -1246,6 +1294,12 @@ mod tests {
 
         // Commands that need a ROM must fail cleanly, not hang or panic.
         assert!(runner.read_main_ram(0x0200_0000, 4).is_err());
+        assert!(
+            runner
+                .read_main_ram_batch(&[(0x0200_0000, 4), (0x0200_0004, 4)])
+                .unwrap_err()
+                .contains("no ROM loaded")
+        );
         assert!(runner.probe(1).unwrap().error.is_some());
 
         // Input with no ROM is accepted and simply has nowhere to go.
@@ -1256,5 +1310,18 @@ mod tests {
         assert!(!runner.shared().is_alive());
         // Shutting down twice must not panic on the already-taken join handle.
         runner.shutdown();
+    }
+
+    #[test]
+    fn ram_batch_limits_regions_and_total_bytes() {
+        assert!(validate_ram_batch(&[(0x0200_0000, 4)]).is_ok());
+        assert!(validate_ram_batch(&[]).is_err());
+        assert!(validate_ram_batch(&[(0x0200_0000, 0)]).is_err());
+        assert!(validate_ram_batch(&[(0x0200_0000, 4097)]).is_err());
+        assert!(
+            validate_ram_batch(&[(0x0200_0000, 4096), (0x0200_1000, 4096), (0x0200_2000, 1)])
+                .is_err()
+        );
+        assert!(validate_ram_batch(&vec![(0x0200_0000, 1); MAX_RAM_BATCH_REGIONS + 1]).is_err());
     }
 }

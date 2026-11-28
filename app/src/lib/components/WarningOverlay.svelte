@@ -20,10 +20,18 @@
 
 <div class="overlay" class:freeze={warning.severity === "freeze"} transition:fade={{ duration: 150 }}>
   <div class="frost"></div>
-  <div class="box" transition:scale={{ duration: 200, start: 0.9 }}>
-    <div class="icon">{warning.severity === "freeze" ? "🧊" : "⚠️"}</div>
-    <div class="label">{warning.severity === "freeze" ? "Game Frozen" : "Rule Notice"}</div>
-    <p class="message">{warning.message}</p>
+  <div
+    class="box"
+    role="alertdialog"
+    aria-modal="true"
+    aria-labelledby="warning-title"
+    aria-describedby="warning-message"
+    tabindex="-1"
+    transition:scale={{ duration: 200, start: 0.9 }}
+  >
+    <div class="icon" aria-hidden="true">{warning.severity === "freeze" ? "🧊" : "⚠️"}</div>
+    <h2 class="label" id="warning-title">{warning.severity === "freeze" ? "Game Frozen" : "Rule Notice"}</h2>
+    <p class="message" id="warning-message">{warning.message}</p>
     <button class="ack" onclick={ack} disabled={acking}>Acknowledge</button>
   </div>
 </div>

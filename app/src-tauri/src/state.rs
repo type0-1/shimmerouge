@@ -3,7 +3,7 @@ use std::sync::Mutex;
 use crate::types::*;
 
 /// Everything the IPC commands read/write. `team` is kept live by
-/// `live_driver`'s RetroArch polling. The rest (rules/area/log/vault) has no
+/// `live_driver` polling the active emulator source. The rest (rules/area/log/vault) has no
 /// real data source yet - no rules engine, badge/area detection, or vault
 /// persistence exists - so it starts genuinely empty rather than seeded with
 /// placeholder narrative. The `debug_*` commands (see `commands.rs`,
@@ -44,6 +44,8 @@ impl Default for AppState {
             run: Mutex::new(RunState {
                 run_number: 1,
                 mode: RunMode::Classic,
+                source: LiveSource::None,
+                started: false,
                 heat_level: 1,
                 timer_seconds: 0,
                 currency: 0,

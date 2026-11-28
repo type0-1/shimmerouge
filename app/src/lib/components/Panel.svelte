@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onMount } from "svelte";
+  import EmulatorView from "$lib/components/emu/EmulatorView.svelte";
+  import VaultPage from "$lib/components/vault/VaultPage.svelte";
   import {
     runState,
     team,
@@ -17,10 +19,6 @@
     openVaultWindow,
     dismissRunSummary,
   } from "$lib/stores/appStore";
-  // The embedded-melonDS window. Deliberately imported from $lib/emu rather
-  // than appStore: that store is the RetroArch-backed live panel and the two
-  // paths share no state.
-  import { openEmulatorWindow } from "$lib/emu";
   import RunHeader from "./RunHeader.svelte";
   import TeamPanel from "./TeamPanel.svelte";
   import RulesPanel from "./RulesPanel.svelte";
@@ -38,6 +36,8 @@
 
   let setupReady = $state(false);
   let showRunHome = $state(false);
+  let playWorkspace = $state(false);
+  let workspaceTab = $state<"dashboard" | "vault">("dashboard");
 
   onMount(() => {
     compactMode.set(loadUiPreferences().compactMode);
@@ -59,6 +59,23 @@
   const showCompact = $derived($compactMode && !anyOverlayActive);
 </script>
 
+{#snippet dashboardContents()}
+  <RunHeader run={$runState} />
+  <div class="scroll-body">
+    <TeamPanel team={$team} />
+    <RulesPanel rules={$rules} />
+    <AreaPanel area={$area} />
+    <RunLog entries={$logEntries} />
+  </div>
+  <div class="footer">
+    {#if playWorkspace}
+      <button class="vault-btn" onclick={() => (workspaceTab = "vault")}>Open Vault</button>
+    {:else}
+      <button class="vault-btn" onclick={() => openVaultWindow()}>Open Vault</button>
+    {/if}
+  </div>
+{/snippet}
+
 <div class="panel-root">
   <div class="topbar">
     <button
@@ -70,6 +87,14 @@
       {$compactMode ? "▸▸" : "◂▸"}
     </button>
     <span class="brand">Shimmerogue</span>
+    <button
+      class="setup-btn"
+      class:active={playWorkspace}
+      aria-pressed={playWorkspace}
+      onclick={() => (playWorkspace = !playWorkspace)}
+    >
+      {playWorkspace ? "Dashboard" : "Play"}
+    </button>
     <button class="setup-btn" onclick={() => (showRunHome = !showRunHome)}>
       <span aria-hidden="true">＋</span>
       {showRunHome ? "Dashboard" : "How to start"}
@@ -89,6 +114,42 @@
 
   {#if !setupReady}
     <div class="loading-state">Loading Shimmerogue…</div>
+  {:else if playWorkspace}
+    <div class="play-workspace">
+      <EmulatorView workspace />
+      <aside class="workspace-dashboard" aria-label="Run dashboard">
+        <div class="workspace-tabs" role="tablist" aria-label="Play sidebar">
+          <button
+            id="play-dashboard-tab"
+            role="tab"
+            aria-selected={workspaceTab === "dashboard"}
+            aria-controls="play-sidebar-panel"
+            class:active={workspaceTab === "dashboard"}
+            onclick={() => (workspaceTab = "dashboard")}
+          >Dashboard</button>
+          <button
+            id="play-vault-tab"
+            role="tab"
+            aria-selected={workspaceTab === "vault"}
+            aria-controls="play-sidebar-panel"
+            class:active={workspaceTab === "vault"}
+            onclick={() => (workspaceTab = "vault")}
+          >Vault</button>
+        </div>
+        <div
+          id="play-sidebar-panel"
+          class="workspace-tab-panel"
+          role="tabpanel"
+          aria-labelledby={workspaceTab === "vault" ? "play-vault-tab" : "play-dashboard-tab"}
+        >
+          {#if workspaceTab === "vault"}
+            <VaultPage embedded />
+          {:else}
+            {@render dashboardContents()}
+          {/if}
+        </div>
+      </aside>
+    </div>
   {:else if showRunHome}
     <RunSetupHome
       initialMode={$runState?.mode ?? "classic"}
@@ -99,23 +160,7 @@
   {:else if showCompact}
     <CompactStrip team={$team} area={$area} onExpand={() => compactMode.set(false)} />
   {:else}
-    <RunHeader run={$runState} />
-    <div class="scroll-body">
-      <TeamPanel team={$team} />
-      <RulesPanel rules={$rules} />
-      <AreaPanel area={$area} />
-      <RunLog entries={$logEntries} />
-    </div>
-    <div class="footer">
-      <button class="vault-btn" onclick={() => openVaultWindow()}>🗄 Vault</button>
-      <button
-        class="vault-btn"
-        onclick={() => openEmulatorWindow()}
-        title="Play White 2 in an embedded melonDS core. Separate from the RetroArch connection this panel reads from."
-      >
-        🎮 Emulator
-      </button>
-    </div>
+    {@render dashboardContents()}
   {/if}
 
   {#if $variantReveal}
@@ -201,6 +246,11 @@
     color: var(--text-0);
   }
 
+  .setup-btn.active {
+    border-color: var(--tier-stormborn);
+    color: var(--text-0);
+  }
+
   .loading-state {
     display: grid;
     flex: 1;
@@ -215,6 +265,82 @@
     overflow-y: auto;
     display: flex;
     flex-direction: column;
+  }
+
+  .play-workspace {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .workspace-dashboard {
+    display: flex;
+    flex: 0 0 340px;
+    flex-direction: column;
+    min-width: 300px;
+    min-height: 0;
+    border-left: 1px solid var(--border);
+  }
+
+  .workspace-tabs {
+    display: grid;
+    flex: 0 0 auto;
+    grid-template-columns: 1fr 1fr;
+    border-bottom: 1px solid var(--border);
+    background: var(--bg-1);
+  }
+
+  .workspace-tabs button {
+    min-height: 38px;
+    border: 0;
+    border-bottom: 2px solid transparent;
+    background: transparent;
+    color: var(--text-2);
+    font: inherit;
+    font-size: 11px;
+    font-weight: 700;
+  }
+
+  .workspace-tabs button.active {
+    border-bottom-color: var(--tier-stormborn);
+    color: var(--text-0);
+  }
+
+  .workspace-tabs button:focus-visible {
+    outline: 2px solid var(--tier-stormborn);
+    outline-offset: -2px;
+  }
+
+  .workspace-tab-panel {
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+  }
+
+  .workspace-tab-panel :global(.scroll-body) {
+    overflow-y: auto;
+  }
+
+  @media (max-width: 900px) {
+    .play-workspace {
+      flex-direction: column;
+      overflow-y: auto;
+    }
+
+    .play-workspace :global(.emu-root.workspace) {
+      flex: 0 0 58vh;
+      min-height: 420px;
+    }
+
+    .workspace-dashboard {
+      flex: 1 0 380px;
+      min-width: 0;
+      border-left: 0;
+      border-top: 1px solid var(--border);
+    }
   }
 
   .footer {
