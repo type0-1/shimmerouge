@@ -5,32 +5,79 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use rand::seq::IndexedRandom;
 use rand::Rng;
+use rand::seq::IndexedRandom;
 use tauri::{AppHandle, Emitter};
 
 use crate::state::{AppState, LOG_CAP};
 use crate::types::*;
 
 const SPECIES_POOL: &[&str] = &[
-    "Tepig", "Oshawott", "Snivy", "Pidove", "Lillipup", "Patrat", "Purrloin", "Sandile",
-    "Darumaka", "Scraggy", "Zorua", "Vanillite", "Deerling", "Audino", "Timburr", "Tympole",
-    "Venipede", "Foongus", "Solosis", "Gothita", "Ducklett", "Minccino", "Cubchoo", "Golett",
+    "Tepig",
+    "Oshawott",
+    "Snivy",
+    "Pidove",
+    "Lillipup",
+    "Patrat",
+    "Purrloin",
+    "Sandile",
+    "Darumaka",
+    "Scraggy",
+    "Zorua",
+    "Vanillite",
+    "Deerling",
+    "Audino",
+    "Timburr",
+    "Tympole",
+    "Venipede",
+    "Foongus",
+    "Solosis",
+    "Gothita",
+    "Ducklett",
+    "Minccino",
+    "Cubchoo",
+    "Golett",
 ];
 
 const AREAS: &[&str] = &[
-    "Route 4", "Virbank Complex", "Castelia Sewers", "Pinwheel Forest", "Route 6",
-    "Chargestone Cave", "Mistralton Cave", "Celestial Tower", "Route 9", "Relic Castle",
-    "Undella Bay", "Giant Chasm", "Route 23", "Victory Road",
+    "Route 4",
+    "Virbank Complex",
+    "Castelia Sewers",
+    "Pinwheel Forest",
+    "Route 6",
+    "Chargestone Cave",
+    "Mistralton Cave",
+    "Celestial Tower",
+    "Route 9",
+    "Relic Castle",
+    "Undella Bay",
+    "Giant Chasm",
+    "Route 23",
+    "Victory Road",
 ];
 
 const ROUTE_EVENTS: &[(&str, &str)] = &[
-    ("Wandering merchant", "Rare items for sale with banked currency"),
-    ("Cursed shrine", "Sacrifice a teammate to upgrade another's variant tier"),
+    (
+        "Wandering merchant",
+        "Rare items for sale with banked currency",
+    ),
+    (
+        "Cursed shrine",
+        "Sacrifice a teammate to upgrade another's variant tier",
+    ),
     ("Fog of war", "Encounter hidden until caught, can't run"),
-    ("Bounty", "Catch something here within 3 minutes for a reward card"),
-    ("Double encounter", "A second catch here, randomly blessed or cursed"),
-    ("Haunted grass", "Variant odds x3, wild Pokemon are +5 levels"),
+    (
+        "Bounty",
+        "Catch something here within 3 minutes for a reward card",
+    ),
+    (
+        "Double encounter",
+        "A second catch here, randomly blessed or cursed",
+    ),
+    (
+        "Haunted grass",
+        "Variant odds x3, wild Pokemon are +5 levels",
+    ),
     ("Gift egg", "A random egg that hatches after N steps"),
     ("Variant storm", "Every encounter on this route rolls twice"),
 ];
@@ -39,7 +86,10 @@ const LOG_FLAVOR: &[(LogKind, &str)] = &[
     (LogKind::Info, "Entered tall grass. Stay sharp."),
     (LogKind::Event, "A strange shimmer passes over the route."),
     (LogKind::Info, "Bag reorganized: 3 Pokeballs, 2 Potions."),
-    (LogKind::Event, "The referee is watching this encounter closely."),
+    (
+        LogKind::Event,
+        "The referee is watching this encounter closely.",
+    ),
     (LogKind::Info, "Saved the game near the Pokemon Center."),
 ];
 
@@ -54,9 +104,18 @@ const CURSES: &[(&str, &str)] = &[
     ("Overgrown", "Wild Pokemon are +3 levels"),
 ];
 const GAMBLES: &[(&str, &str)] = &[
-    ("Flawless Gym", "Beat the next gym with zero faints for triple loot"),
-    ("High Roller", "Fail the next gym and lose a random team member"),
-    ("Double or Nothing", "Next wild catch rolls twice, keep the better tier"),
+    (
+        "Flawless Gym",
+        "Beat the next gym with zero faints for triple loot",
+    ),
+    (
+        "High Roller",
+        "Fail the next gym and lose a random team member",
+    ),
+    (
+        "Double or Nothing",
+        "Next wild catch rolls twice, keep the better tier",
+    ),
 ];
 
 pub fn now_iso() -> String {
@@ -71,7 +130,14 @@ pub fn now_iso() -> String {
     let rem = secs % 86400;
     let (h, m, s) = (rem / 3600, (rem % 3600) / 60, rem % 60);
     // Not calendar-accurate; purely a monotonic-looking timestamp for mock data.
-    format!("1970-01-{:02}T{:02}:{:02}:{:02}.{:03}Z", 1 + days.min(27), h, m, s, millis)
+    format!(
+        "1970-01-{:02}T{:02}:{:02}:{:02}.{:03}Z",
+        1 + days.min(27),
+        h,
+        m,
+        s,
+        millis
+    )
 }
 
 /// Shared mutable bits the debug commands need beyond `AppState`'s snapshot data:
@@ -222,12 +288,24 @@ pub fn trigger_draft(app: &AppHandle, state: &AppState, driver: &MockDriver) -> 
 pub fn trigger_warning(app: &AppHandle, state: &AppState, driver: &MockDriver) -> RuleWarning {
     let mut rng = rand::rng();
     let messages: &[(&str, WarningSeverity)] = &[
-        ("Second encounter attempted on this route. That breaks the one-encounter rule.", WarningSeverity::Freeze),
-        ("Approaching the level cap for the next gym leader's ace.", WarningSeverity::Notice),
-        ("A dead team member can't be sent out. Pick again.", WarningSeverity::Freeze),
+        (
+            "Second encounter attempted on this route. That breaks the one-encounter rule.",
+            WarningSeverity::Freeze,
+        ),
+        (
+            "Approaching the level cap for the next gym leader's ace.",
+            WarningSeverity::Notice,
+        ),
+        (
+            "A dead team member can't be sent out. Pick again.",
+            WarningSeverity::Freeze,
+        ),
     ];
     let (message, severity) = messages.choose(&mut rng).unwrap().clone();
-    let warning = RuleWarning { message: message.to_string(), severity };
+    let warning = RuleWarning {
+        message: message.to_string(),
+        severity,
+    };
     driver.warning_active.store(true, Ordering::SeqCst);
     let _ = app.emit("warning:show", warning.clone());
     push_log(
@@ -265,7 +343,10 @@ pub fn trigger_run_over(app: &AppHandle, state: &AppState) -> RunSummary {
         final_team: team,
         highlights,
         currency_earned,
-        vault_card: VaultCard { run_number: run.run_number, bordered },
+        vault_card: VaultCard {
+            run_number: run.run_number,
+            bordered,
+        },
     };
     drop(run);
     let _ = app.emit("run:over", summary.clone());
@@ -341,7 +422,10 @@ pub fn advance_area(app: &AppHandle, state: &AppState) -> AreaState {
     let area_name = AREAS.choose(&mut rng).unwrap().to_string();
     let active_event = if rng.random_bool(0.4) {
         let (name, description) = ROUTE_EVENTS.choose(&mut rng).unwrap();
-        Some(RouteEvent { name: name.to_string(), description: description.to_string() })
+        Some(RouteEvent {
+            name: name.to_string(),
+            description: description.to_string(),
+        })
     } else {
         None
     };
@@ -359,7 +443,11 @@ pub fn advance_area(app: &AppHandle, state: &AppState) -> AreaState {
     push_log(
         app,
         state,
-        LogEntry { timestamp: now_iso(), message, kind: LogKind::Info },
+        LogEntry {
+            timestamp: now_iso(),
+            message,
+            kind: LogKind::Info,
+        },
     );
     area
 }

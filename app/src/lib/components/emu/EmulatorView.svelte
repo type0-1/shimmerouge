@@ -26,6 +26,7 @@
     type EmuStatus,
     type GpuProbe,
   } from "$lib/emu";
+  import { loadUiPreferences, saveUiPreference } from "$lib/uiPreferences";
 
   const SCREEN_W = 256;
   const SCREEN_H = 192;
@@ -41,7 +42,13 @@
   let probe = $state<GpuProbe | null>(null);
   let probing = $state(false);
   let flooding = $state(false);
-  let scale = $state(2);
+  let diagnosticsOpen = $state(false);
+  let scale = $state<1 | 2>(2);
+  let preferencesLoaded = $state(false);
+
+  $effect(() => {
+    if (preferencesLoaded) saveUiPreference("emulatorScale", scale);
+  });
 
   // Frame-loop bookkeeping. `lastSeq` is what the canvas currently shows; the
   // backend skips sending pixels we already have.
@@ -55,6 +62,8 @@
   let stopped = false;
 
   onMount(async () => {
+    scale = loadUiPreferences().emulatorScale;
+    preferencesLoaded = true;
     if (canvas) {
       ctx = canvas.getContext("2d", { alpha: false });
       // Nearest-neighbour: the DS is 256x192 and smoothing a 2x upscale of
@@ -72,6 +81,11 @@
     stopped = true;
     cancelAnimationFrame(rafHandle);
     if (statusTimer) clearInterval(statusTimer);
+    void stopFlood();
+  });
+
+  $effect(() => {
+    if (!diagnosticsOpen && flooding) void stopFlood();
   });
 
   async function refreshStatus() {
@@ -123,6 +137,7 @@
     try {
       status = await emuStart(romPath.trim() || undefined, savePath.trim() || undefined);
       lastSeq = 0;
+      flooding = false;
     } catch (e) {
       message = `${e}`;
     } finally {
@@ -135,6 +150,7 @@
       status = await emuStop();
       lastSeq = 0;
       probe = null;
+      flooding = false;
     } catch (e) {
       message = `${e}`;
     }
@@ -168,9 +184,21 @@
   }
 
   async function toggleFlood() {
+    const enabled = !flooding;
+    flooding = enabled;
     try {
-      flooding = !flooding;
-      await emuFloodPalette(flooding);
+      await emuFloodPalette(enabled);
+    } catch (e) {
+      flooding = !enabled;
+      message = `${e}`;
+    }
+  }
+
+  async function stopFlood() {
+    if (!flooding) return;
+    flooding = false;
+    try {
+      await emuFloodPalette(false);
     } catch (e) {
       message = `${e}`;
     }
@@ -198,12 +226,18 @@
 
   // ---- keyboard ----------------------------------------------------------
 
-  function isTypingTarget(target: EventTarget | null) {
-    return target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement;
+  function isInteractiveTarget(target: EventTarget | null) {
+    return (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLSelectElement ||
+      target instanceof HTMLButtonElement ||
+      (target instanceof HTMLElement && target.isContentEditable)
+    );
   }
 
   function onKeyDown(event: KeyboardEvent) {
-    if (isTypingTarget(event.target)) return;
+    if (isInteractiveTarget(event.target)) return;
     if (!BOUND_CODES.has(event.code)) return;
     event.preventDefault();
     // Auto-repeat would fire this at the OS repeat rate for a key that is
@@ -213,7 +247,7 @@
   }
 
   function onKeyUp(event: KeyboardEvent) {
-    if (isTypingTarget(event.target)) return;
+    if (isInteractiveTarget(event.target)) return;
     if (!BOUND_CODES.has(event.code)) return;
     event.preventDefault();
     void emuKey(event.code, false);
@@ -281,6 +315,25 @@
     void emuKey(token, false);
   }
 
+  function padButtonName(token: string) {
+    if (["up", "down", "left", "right"].includes(token)) return `D-pad ${token}`;
+    if (token === "start" || token === "select") return token === "start" ? "Start" : "Select";
+    return `${token.toUpperCase()} button`;
+  }
+
+  function padKeyDown(token: string, event: KeyboardEvent) {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    if (event.repeat) return;
+    void emuKey(token, true);
+  }
+
+  function padKeyUp(token: string, event: KeyboardEvent) {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    void emuKey(token, false);
+  }
+
   // ---- derived readouts -------------------------------------------------
 
   const churnPerFrame = $derived(
@@ -301,7 +354,13 @@
 <div class="emu-root">
   <div class="topbar">
     <span class="title">Embedded melonDS</span>
-    <span class="tag" class:live={status.romLoaded && !status.paused}>
+    <span
+      class="tag"
+      class:live={status.romLoaded && !status.paused}
+      role="status"
+      aria-live="polite"
+      aria-atomic="true"
+    >
       {status.romLoaded ? (status.paused ? "paused" : "running") : "idle"}
     </span>
     <span class="spacer"></span>
@@ -349,6 +408,9 @@
   <div class="screen-wrap">
     <canvas
       bind:this={canvas}
+      tabindex="0"
+      aria-label="Nintendo DS dual-screen game view. Focus here to use keyboard controls."
+      aria-describedby="emu-key-legend"
       width={SCREEN_W}
       height={SCREEN_H * 2}
       style:width="{SCREEN_W * scale}px"
@@ -357,6 +419,7 @@
       onpointermove={onPointerMove}
       onpointerup={onPointerUp}
       onpointercancel={onPointerUp}
+      onblur={onBlur}
     ></canvas>
     <div class="screen-split" style:top="{SCREEN_H * scale}px"></div>
   </div>
@@ -389,10 +452,14 @@
         {#each [["up", "↑"], ["left", "←"], ["down", "↓"], ["right", "→"]] as [token, glyph] (token)}
           <button
             class={`d ${token}`}
+            aria-label={padButtonName(token)}
             onpointerdown={(e) => padDown(token, e)}
             onpointerup={() => padUp(token)}
             onpointerleave={() => padUp(token)}
-            onpointercancel={() => padUp(token)}>{glyph}</button
+            onpointercancel={() => padUp(token)}
+            onkeydown={(event) => padKeyDown(token, event)}
+            onkeyup={(event) => padKeyUp(token, event)}
+            onblur={() => padUp(token)}>{glyph}</button
           >
         {/each}
       </div>
@@ -400,22 +467,27 @@
         {#each ["y", "x", "b", "a", "l", "r", "select", "start"] as token (token)}
           <button
             class="f"
+            aria-label={padButtonName(token)}
             onpointerdown={(e) => padDown(token, e)}
             onpointerup={() => padUp(token)}
             onpointerleave={() => padUp(token)}
-            onpointercancel={() => padUp(token)}>{token.toUpperCase()}</button
+            onpointercancel={() => padUp(token)}
+            onkeydown={(event) => padKeyDown(token, event)}
+            onkeyup={(event) => padKeyUp(token, event)}
+            onblur={() => padUp(token)}>{token.toUpperCase()}</button
           >
         {/each}
       </div>
     </div>
 
-    <div class="legend">
+    <div class="legend" id="emu-key-legend">
       {#each KEY_LEGEND as entry (entry.keys)}
         <span><kbd>{entry.keys}</kbd>{entry.button}</span>
       {/each}
     </div>
 
-    <div class="gpu">
+    <details class="gpu" bind:open={diagnosticsOpen}>
+      <summary>Developer diagnostics</summary>
       <div class="gpu-actions">
         <button class:active={flooding} onclick={toggleFlood} title="Writes magenta over all 2KB of GPU::Palette before every frame. If the screen turns magenta while the game keeps running, the emulator thread, the palette write path and the video transport are all working at once.">
           {flooding ? "Stop flooding palette" : "Flood palette (magenta)"}
@@ -467,11 +539,11 @@
           </tbody>
         </table>
       {/if}
-    </div>
+    </details>
   {/if}
 
   {#if status.lastError || message}
-    <div class="errors">
+    <div class="errors" role="status" aria-live="polite">
       {#if status.lastError}<div class="err">core: {status.lastError}</div>{/if}
       {#if message}<div class="note">{message}</div>{/if}
     </div>
@@ -639,6 +711,25 @@
     font-size: 10px;
   }
 
+  .pad button {
+    min-width: 44px;
+    min-height: 44px;
+    font-size: 12px;
+  }
+
+  .controls button:focus-visible,
+  .pad button:focus-visible,
+  canvas:focus-visible {
+    outline: 2px solid var(--tier-stormborn);
+    outline-offset: 2px;
+  }
+
+  .controls button:disabled,
+  .gpu-actions button:disabled {
+    cursor: not-allowed;
+    opacity: 0.5;
+  }
+
   .controls button:hover,
   .gpu-actions button:hover,
   .pad button:hover {
@@ -663,8 +754,8 @@
 
   .dpad {
     display: grid;
-    grid-template-columns: repeat(3, 26px);
-    grid-template-rows: repeat(3, 24px);
+    grid-template-columns: repeat(3, 44px);
+    grid-template-rows: repeat(3, 44px);
     gap: 2px;
   }
 
@@ -710,6 +801,19 @@
   .gpu {
     border-top: 1px solid var(--border);
     padding-top: 8px;
+  }
+
+  .gpu summary {
+    padding: 0 10px 8px;
+    color: var(--text-2);
+    cursor: pointer;
+    font-size: 10px;
+    font-weight: 600;
+  }
+
+  .gpu summary:focus-visible {
+    outline: 2px solid var(--tier-stormborn);
+    outline-offset: 2px;
   }
 
   .gpu table {

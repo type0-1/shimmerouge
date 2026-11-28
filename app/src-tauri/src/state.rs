@@ -10,6 +10,7 @@ use crate::types::*;
 /// `mock.rs`) can still mutate any of this on demand to preview UI moments
 /// the real systems don't produce yet.
 pub struct AppState {
+    pub persistence: Mutex<crate::persistence::DriverPersistence>,
     pub run: Mutex<RunState>,
     pub team: Mutex<Vec<TeamSlot>>,
     pub rules: Mutex<ActiveRules>,
@@ -39,6 +40,7 @@ fn empty_team() -> Vec<TeamSlot> {
 impl Default for AppState {
     fn default() -> Self {
         AppState {
+            persistence: Mutex::new(crate::persistence::DriverPersistence::default()),
             run: Mutex::new(RunState {
                 run_number: 1,
                 mode: RunMode::Classic,
@@ -49,7 +51,11 @@ impl Default for AppState {
                 connected: false,
             }),
             team: Mutex::new(empty_team()),
-            rules: Mutex::new(ActiveRules { drafted_cards: vec![], level_cap: 0, strikes: 0 }),
+            rules: Mutex::new(ActiveRules {
+                drafted_cards: vec![],
+                level_cap: 0,
+                strikes: 0,
+            }),
             area: Mutex::new(AreaState {
                 area_name: "Unknown".into(),
                 encounter_used: false,

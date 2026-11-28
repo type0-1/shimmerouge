@@ -11,12 +11,14 @@
 //! during that research pass. Run this against a save that actually has a
 //! party to find out.
 
-use app_lib::gen5_party::{decrypt_party_pokemon, PARTY_SLOT_STRIDE};
+use app_lib::gen5_party::{PARTY_SLOT_STRIDE, decrypt_party_pokemon};
 use app_lib::retroarch_bridge::RetroArchClient;
 use app_lib::white2_addresses::{GAME_CODE_ADDR, PARTY_BASE, PARTY_COUNT};
 
 fn main() {
-    let addr = std::env::args().nth(1).unwrap_or_else(|| "127.0.0.1:55355".to_string());
+    let addr = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "127.0.0.1:55355".to_string());
     let client = RetroArchClient::connect(&addr).expect("failed to open UDP socket");
 
     match client.read_core_memory(GAME_CODE_ADDR, 4) {
@@ -25,7 +27,9 @@ fn main() {
             println!("Game code @ {GAME_CODE_ADDR:#x}: {code:?} (expect \"IRDO\" for White 2 USA)");
         }
         Err(e) => {
-            eprintln!("Couldn't read game code ({e}). Is RetroArch running with Network Commands on?");
+            eprintln!(
+                "Couldn't read game code ({e}). Is RetroArch running with Network Commands on?"
+            );
             std::process::exit(1);
         }
     }
@@ -47,7 +51,9 @@ fn main() {
                     "  slot {slot} @ {slot_addr:#x}: species={} level={} hp={}",
                     mon.species,
                     mon.level,
-                    mon.hp.map(|(c, m)| format!("{c}/{m}")).unwrap_or_else(|| "unknown".into())
+                    mon.hp
+                        .map(|(c, m)| format!("{c}/{m}"))
+                        .unwrap_or_else(|| "unknown".into())
                 ),
                 None => println!("  slot {slot} @ {slot_addr:#x}: empty"),
             },

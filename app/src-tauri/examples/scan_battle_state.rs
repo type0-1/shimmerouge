@@ -20,7 +20,9 @@ use app_lib::white2_addresses::{ENEMY_BASE, PARTY_BASE, PARTY_COUNT};
 const SLOT_LEN: usize = 0xDC;
 
 fn main() {
-    let addr = std::env::args().nth(1).unwrap_or_else(|| "127.0.0.1:55355".to_string());
+    let addr = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "127.0.0.1:55355".to_string());
     let client = RetroArchClient::connect(&addr).expect("failed to open UDP socket");
 
     let start = Instant::now();

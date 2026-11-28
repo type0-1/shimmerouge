@@ -37,6 +37,7 @@ pub fn run() {
             commands::get_rules,
             commands::get_area,
             commands::get_log,
+            commands::start_run,
             commands::pick_draft_card,
             commands::acknowledge_warning,
             commands::open_vault_window,

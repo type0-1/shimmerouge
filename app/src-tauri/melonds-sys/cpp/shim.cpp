@@ -5,6 +5,7 @@
 
 #include "NDS.h"
 #include "NDSCart.h"
+#include "SPU.h"
 #include "Args.h"
 #include "GPU.h"
 #include "GPU2D.h"
@@ -14,6 +15,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <string>
 #include <vector>
@@ -245,6 +247,19 @@ extern "C" uint32_t mds_run_frame(MdsShim* shim)
     if (!shim || !shim->nds || !shim->nds->IsRunning())
         return 0;
     return shim->nds->RunFrame();
+}
+
+extern "C" int32_t mds_read_audio(MdsShim* shim, int16_t* out, uint32_t max_frames)
+{
+    if (!shim || !shim->nds)
+        return fail(MDS_ERR_NULL, "mds_read_audio: null instance");
+    if (!out && max_frames != 0)
+        return fail(MDS_ERR_NULL, "mds_read_audio: null output buffer");
+    if (max_frames > static_cast<uint32_t>(std::numeric_limits<int>::max()))
+        return fail(MDS_ERR_BAD_ARG, "mds_read_audio: frame count too large");
+    if (max_frames == 0)
+        return 0;
+    return shim->nds->SPU.ReadOutput(out, static_cast<int>(max_frames));
 }
 
 extern "C" int32_t mds_is_running(const MdsShim* shim)

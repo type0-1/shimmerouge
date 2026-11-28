@@ -275,9 +275,10 @@ our save file. That is a real product decision, not an implementation detail:
 * **Savestates.** `NDS::DoSavestate(Savestate*)` exists and is not yet exposed
   through the shim. Worth adding early; it makes testing the battle-time
   recolor path enormously easier than booting to a battle by hand every run.
-* **Audio.** Nothing drains the SPU today. `SPU::ReadOutput` needs exposing and
-  wiring to an output device (`cpal` is the obvious choice and is
-  cross-platform, which matters for the stated Windows target).
+* **Audio.** The embedded runner drains interleaved stereo PCM from
+  `SPU::ReadOutput` and plays it through the default output device using
+  `cpal`. If no supported output device is available, emulation continues
+  silently and reports the reason to stderr.
 
 A reasonable transition is to keep both paths behind a setting: "watch
 RetroArch" (today's behaviour, no recolor) and "play in Shimmerogue"
@@ -327,6 +328,7 @@ it open and boot `$SHIMMEROGUE_ROM` at startup.
 
 ```
 app/src-tauri/src/embedded/
+  audio.rs      default audio device output and bounded PCM queue
   mod.rs        what this is and how it relates to the RetroArch path
   input.rs      keyboard/button token -> DS key mask (pure, unit-tested)
   runner.rs     the emulator thread, frame pacing, the framebuffer double buffer
@@ -573,8 +575,6 @@ to the user's cartridge dump, and silently adopting an existing RetroArch
 
 * **The keyboard handler in the window is unexercised.** See §6.7. Cheap to
   close: press an arrow key.
-* **No audio.** The SPU runs; nothing drains it. Needs `SPU::ReadOutput`
-  exposed and a `cpal` sink.
 * **No savestates through the shim.** `NDS::DoSavestate` exists and is still
   not exposed. This is now the main thing standing between the project and
   the battle-time measurements below — booting to a battle by hand every run

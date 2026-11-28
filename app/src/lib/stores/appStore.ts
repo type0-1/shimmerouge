@@ -13,6 +13,7 @@ import type {
   RunSummary,
   VaultData,
 } from "$lib/types";
+import type { RunSetup, RunStartResult } from "$lib/runSetup";
 
 // ---- Core contract state --------------------------------------------------
 
@@ -68,6 +69,7 @@ export async function initAppListeners() {
         return next.length > LOG_CAP ? next.slice(0, LOG_CAP) : next;
       });
     }),
+    listen<LogEntry[]>("log:reset", (e) => logEntries.set(e.payload)),
     listen<VariantReveal>("variant:reveal", (e) => variantReveal.set(e.payload)),
     listen<DraftChoice>("draft:open", (e) => draftChoice.set(e.payload)),
     listen<{ pickedCardId: string }>("draft:resolved", () => draftChoice.set(null)),
@@ -98,6 +100,19 @@ export function acknowledgeWarning() {
 
 export function openVaultWindow() {
   return invoke<void>("open_vault_window");
+}
+
+export async function startRun(setup: RunSetup) {
+  const result = await invoke<RunStartResult>("start_run", { setup });
+  runState.set(result.run);
+  rules.set(result.rules);
+  area.set(result.area);
+  logEntries.set(result.log);
+  variantReveal.set(null);
+  draftChoice.set(null);
+  ruleWarning.set(null);
+  runSummary.set(null);
+  return result;
 }
 
 // ---- Debug control surface (mock stage only) ---------------------------

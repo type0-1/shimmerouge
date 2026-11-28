@@ -50,34 +50,33 @@ Example: step into grass → battle starts → app rolls *Prismatic* → the spr
 ### 3.1 Variant tiers (draft odds and perks)
 Each wild encounter gets a hidden roll. A reveal moment (sound and flash, with a short sparkle beat before the reveal) announces a variant.
  
-| Tier | Odds (draft) | Visual (palette effect) | Perk (draft) |
+| Tier | Baseline odds | Visual (palette effect) |
 |---|---|---|---|
-| Dewkissed | ~1/200 | soft pastel version of normal colours | small currency bonus while in party |
-| Stormborn | ~1/1,000 | electric blues, periodic lightning flicker | speed boost; immune to one curse per run |
-| Eclipsed | ~1/5,000 | near-black, brightest colours → gold ("gold rim") | survives one death per run (returns as a spirit) |
-| Prismatic | ~1/10,000 | full rainbow, hue cycling constantly | (draft) type shifts each badge, or a strong stat bonus |
-| Fossil-touched | ~1/20,000 | sepia / stone grey, statue-like | perfect stats; appears as a guaranteed egg in future runs |
-| Void | ~1/100,000 | deep black/purple, slowly drifting and pulsing | ignores level caps and curses (a legend) |
+| Dewkissed | 1/125 | soft pastel version of normal colours |
+| Stormborn | 1/625 | electric blues, periodic lightning flicker |
+| Eclipsed | 1/3,125 | near-black, brightest colours → gold ("gold rim") |
+| Prismatic | 1/6,250 | full rainbow, hue cycling constantly |
+| Fossil-touched | 1/12,500 | sepia / stone grey, statue-like |
+| Void | 1/62,500 | deep black/purple, slowly drifting and pulsing |
  
-Open question: should variants be mostly **cosmetic** (bragging rights) or **gameplay-changing** (perks)? The current draft is gameplay-changing.
+Variants are collectible and cosmetic: they do not grant inherent stat, rule, or death effects. Small optional perks may come from earned run effects or meta-progression, not from a variant's tier. These baseline odds preserve the existing tier gaps and give a combined variant chance of 1.0176% (about 1 in 98 encounters); playtests can tune the baseline later.
  
 Extras:
 - Personal records: rarest find, luckiest run, longest dry streak.
 - Occasional "near miss" message (e.g. "3 away from Eclipsed").
 - Optional later: try to trigger the game's real shiny sparkle animation for variants (experimental).
 ### 3.2 Runs and the referee
-- **A run** = one attempt. It ends on a team wipe, too many strikes, or beating the Champion.
+- **A run** = one full main-story attempt. It ends on a team wipe, too many strikes, or beating the Champion; badges are milestones, not run boundaries.
 - **Modes (draft):** Classic (standard Nuzlocke), Chaos (more curses, more rewards), Custom.
 - **Rules enforced live (draft set):**
   - One encounter per route/area
-  - Fainted = dead (locked out of the party)
+  - Fainted = dead (locked out of the party), unless a scarce earned revive effect is spent
   - Level caps (EXP blocked above the next gym leader's ace level)
   - Optional: no items in battle
 - **Enforcement levels**, from easy to hard:
   1. Detect and call out → strikes and penalties
   2. Pause the game with a warning screen until acknowledged
   3. Actually enforce (cap EXP, lock dead Pokémon, undo item effects)
-- Brutality is undecided: hardcore (death is final) or forgiving (earnable second chances).
 ### 3.3 The draft
 After every badge, pick 1 of 3 cards (common / rare / legendary rarity). Examples (draft):
 - **Blessings:** re-roll your next encounter; one free revive this split; boosted variant odds on the next route.
@@ -173,13 +172,24 @@ Steps:
 8. Optional hardware: an ESP32 desk gadget that lights up for rare finds
 ---
  
-## 7. Open decisions
-- Variants: cosmetic, gameplay-changing, or both?
-- Brutality: hardcore or forgiving?
-- Run length and feel: closer to Hades (short runs, heavy meta-progress) or a classic Nuzlocke (one long, tense run)?
-- Final tier names and odds
-- Tech route: RetroArch bridge first, or go straight to a custom app?
-- App UI tech (e.g. SwiftUI native vs web-based window)
+## 7. Resolved baseline decisions
+- Variants are primarily cosmetic and collectible; any future perks are modest, optional run/meta effects rather than inherent tier abilities.
+- Faints are permadeath by default. A scarce, explicitly earned revive effect is the only exception.
+- A run covers the full main story through the Champion, with badges as progress milestones.
+- Keep the six current tier names and their relative rarity gaps. Baseline odds are 1/125, 1/625, 1/3,125, 1/6,250, 1/12,500 and 1/62,500 respectively, for 1.0176% combined.
+- Use the Tauri + SvelteKit app with embedded melonDS for playable sessions; keep the RetroArch bridge as the existing live data path until its replacement is ready.
+- The backend owns run time and emits `run:update` once per second; the frontend does not keep an independent authoritative clock.
+
+### Unblocked work (frontend-only)
+These tasks can proceed before the embedded emulator becomes a dashboard data source. They must not imply that embedded gameplay is already synchronized with the run HUD.
+
+- [x] **Separate player controls from diagnostics.** Move GPU palette flood/probe tools out of the normal Emulator controls into an explicit developer-only diagnostics area. Keep pause, speed, input, and save actions in the player-facing surface.
+- [x] **Persist view preferences.** Remember dashboard compact mode and Emulator canvas scale across app restarts using local UI storage; no backend or run-state changes are needed.
+- [x] **Accessibility pass.** Verify keyboard focus, readable status changes, accessible names, and reduced-motion behavior across the setup screen and Emulator controls.
+- [ ] **Resolve warning presentation copy.** Decide whether a rule warning should be repeated in both the dashboard and game window, and finalize the user-facing wording. The event contract currently leaves this open.
+
+### Defer until session unification
+Embedded game telemetry in the dashboard, starting a run from an embedded save, dashboard pause/speed controls, and automatic battle recoloring all depend on the shared game-session source. Keep these together as one cross-layer task rather than building a second, partially connected dashboard path.
  
 ## 8. Constraints and notes
 - Legal: use a White 2 copy dumped from my own cartridge; never commit ROMs, BIOS/firmware files, or save files to the repo. Add them to `.gitignore`.

@@ -89,7 +89,10 @@ mod tests {
     #[test]
     fn parses_successful_read_response() {
         let resp = "READ_CORE_MEMORY 2000000 12 34 ab cd\n";
-        assert_eq!(parse_read_response(resp).unwrap(), vec![0x12, 0x34, 0xab, 0xcd]);
+        assert_eq!(
+            parse_read_response(resp).unwrap(),
+            vec![0x12, 0x34, 0xab, 0xcd]
+        );
     }
 
     #[test]

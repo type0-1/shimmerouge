@@ -53,16 +53,16 @@ impl OddsTable {
         OddsTable { entries }
     }
 
-    /// The real documented odds from PROJECT_BRIEF.md §3.1, matching
+    /// The baseline production odds from PROJECT_BRIEF.md §3.1, matching
     /// `VariantTier::odds_label()` exactly.
     pub fn production() -> Self {
         OddsTable::new(vec![
-            (VariantTier::Dewkissed, 200),
-            (VariantTier::Stormborn, 1_000),
-            (VariantTier::Eclipsed, 5_000),
-            (VariantTier::Prismatic, 10_000),
-            (VariantTier::FossilTouched, 20_000),
-            (VariantTier::Void, 100_000),
+            (VariantTier::Dewkissed, 125),
+            (VariantTier::Stormborn, 625),
+            (VariantTier::Eclipsed, 3_125),
+            (VariantTier::Prismatic, 6_250),
+            (VariantTier::FossilTouched, 12_500),
+            (VariantTier::Void, 62_500),
         ])
     }
 
@@ -122,8 +122,8 @@ pub fn roll_tier<R: Rng + ?Sized>(rng: &mut R, table: &OddsTable) -> VariantTier
 #[cfg(test)]
 mod tests {
     use super::*;
-    use rand::rngs::StdRng;
     use rand::SeedableRng;
+    use rand::rngs::StdRng;
 
     /// Cross-checks this module's production odds against
     /// `VariantTier::odds_label()` so the two can never silently diverge -
@@ -140,6 +140,16 @@ mod tests {
                 tier
             );
         }
+    }
+
+    #[test]
+    fn production_odds_are_about_one_percent_overall() {
+        let total: f64 = OddsTable::production()
+            .entries
+            .iter()
+            .map(|(_, n)| 1.0 / *n as f64)
+            .sum();
+        assert!((total - 0.01).abs() < 0.0002, "got {total:.6}");
     }
 
     fn format_with_commas(n: u64) -> String {
@@ -165,13 +175,16 @@ mod tests {
     }
 
     /// Pure boundary test: a draw comfortably above the sum of every tier's
-    /// slice (the total variant chance is under 0.6%) must fall through to
+    /// slice (the total variant chance is about 1.02%) must fall through to
     /// no variant at all - "a roll that should definitely miss everything."
     #[test]
     fn draw_above_every_slice_misses_everything() {
         let table = OddsTable::production();
         let total: f64 = table.entries.iter().map(|&(_, n)| 1.0 / n as f64).sum();
-        assert!(total < 0.01, "sanity check: total variant chance should be under 1%");
+        assert!(
+            total < 0.02,
+            "sanity check: total variant chance should be under 2%"
+        );
         assert_eq!(pick_tier(0.5, &table), VariantTier::None);
     }
 
@@ -235,7 +248,10 @@ mod tests {
                 assert!(
                     count >= prev,
                     "expected {:?} (count {}) to roll at least as often as the next-rarer tier (count {}) over {} trials",
-                    tier, count, prev, trials
+                    tier,
+                    count,
+                    prev,
+                    trials
                 );
             }
             previous_count = Some(count);

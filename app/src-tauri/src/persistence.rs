@@ -4,13 +4,14 @@
 //! instead of resetting `RunState.timerSeconds` back to zero.
 //!
 //! This is intentionally tiny: one JSON file in Tauri's app-data directory,
-//! loaded once when `live_driver` starts and rewritten whenever the tracked
-//! state actually changes (once a second, alongside the existing timer
-//! tick, while a live save is connected). Not a database, no migrations.
+//! loaded once when `live_driver` starts and shared with run-start commands.
+//! Timer records advance once per second only after a run is explicitly
+//! started and a live save is connected. Not a database, no migrations.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use crate::types::RunSetup;
 use serde::{Deserialize, Serialize};
 
 const FILE_NAME: &str = "runs_by_save.json";
@@ -22,6 +23,14 @@ pub struct SaveRunRecord {
     pub run_number: u32,
     pub timer_seconds: u64,
     pub first_seen_unix: u64,
+    #[serde(default = "legacy_run_started")]
+    pub started: bool,
+    #[serde(default)]
+    pub setup: RunSetup,
+}
+
+fn legacy_run_started() -> bool {
+    true
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -29,6 +38,13 @@ pub struct SaveStore {
     /// Keyed by `save_key(trainer_id, secret_id)` - stable per save file,
     /// independent of OT name (which a player could in principle reuse).
     pub saves: HashMap<String, SaveRunRecord>,
+}
+
+#[derive(Debug, Default)]
+pub struct DriverPersistence {
+    pub store: SaveStore,
+    pub store_path: Option<PathBuf>,
+    pub current_save_key: Option<String>,
 }
 
 /// Stable identity key for a save file. TID+SID is the standard unique
@@ -74,6 +90,8 @@ pub fn resolve_record(store: &mut SaveStore, key: &str) -> SaveRunRecord {
         run_number: store.saves.len() as u32 + 1,
         timer_seconds: 0,
         first_seen_unix: unix_now(),
+        started: false,
+        setup: RunSetup::default(),
     };
     store.saves.insert(key.to_string(), record.clone());
     record
@@ -105,12 +123,21 @@ mod tests {
         let mut store = SaveStore::default();
         store.saves.insert(
             save_key(50600, 4772),
-            SaveRunRecord { run_number: 1, timer_seconds: 42, first_seen_unix: 1_700_000_000 },
+            SaveRunRecord {
+                run_number: 1,
+                timer_seconds: 42,
+                first_seen_unix: 1_700_000_000,
+                started: true,
+                setup: RunSetup::default(),
+            },
         );
         save(&path, &store);
 
         let loaded = load(&path);
-        let record = loaded.saves.get(&save_key(50600, 4772)).expect("record should round-trip");
+        let record = loaded
+            .saves
+            .get(&save_key(50600, 4772))
+            .expect("record should round-trip");
         assert_eq!(record.run_number, 1);
         assert_eq!(record.timer_seconds, 42);
 
@@ -131,6 +158,7 @@ mod tests {
         assert_eq!(first.run_number, 1);
         assert_eq!(second.run_number, 2);
         assert_eq!(first.timer_seconds, 0);
+        assert!(!first.started);
     }
 
     #[test]
@@ -143,7 +171,10 @@ mod tests {
         // Simulates reconnecting (app restart) to the same save later.
         let resumed = resolve_record(&mut store, &key);
         assert_eq!(resumed.run_number, first.run_number);
-        assert_eq!(resumed.timer_seconds, 999, "should resume, not reset, the timer");
+        assert_eq!(
+            resumed.timer_seconds, 999,
+            "should resume, not reset, the timer"
+        );
     }
 
     #[test]
@@ -155,7 +186,20 @@ mod tests {
         store.saves.get_mut(&key_a).unwrap().timer_seconds = 500;
 
         let b = resolve_record(&mut store, &key_b);
-        assert_eq!(b.timer_seconds, 0, "a different save must not inherit another save's timer");
+        assert_eq!(
+            b.timer_seconds, 0,
+            "a different save must not inherit another save's timer"
+        );
         assert_ne!(b.run_number, store.saves.get(&key_a).unwrap().run_number);
+    }
+
+    #[test]
+    fn old_records_load_as_started_runs_with_default_setup() {
+        let record: SaveRunRecord = serde_json::from_str(
+            r#"{"run_number":3,"timer_seconds":420,"first_seen_unix":1700000000}"#,
+        )
+        .unwrap();
+        assert!(record.started);
+        assert_eq!(record.setup, RunSetup::default());
     }
 }

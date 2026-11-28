@@ -16,10 +16,30 @@ use app_lib::white2_addresses::PARTY_BASE;
 const ENCRYPTED_LEN: usize = 128;
 
 const BLOCK_ORDER: [[u8; 4]; 24] = [
-    [0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [0, 2, 3, 1], [0, 3, 1, 2], [0, 3, 2, 1],
-    [1, 0, 2, 3], [1, 0, 3, 2], [1, 2, 0, 3], [1, 2, 3, 0], [1, 3, 0, 2], [1, 3, 2, 0],
-    [2, 0, 1, 3], [2, 0, 3, 1], [2, 1, 0, 3], [2, 1, 3, 0], [2, 3, 0, 1], [2, 3, 1, 0],
-    [3, 0, 1, 2], [3, 0, 2, 1], [3, 1, 0, 2], [3, 1, 2, 0], [3, 2, 0, 1], [3, 2, 1, 0],
+    [0, 1, 2, 3],
+    [0, 1, 3, 2],
+    [0, 2, 1, 3],
+    [0, 2, 3, 1],
+    [0, 3, 1, 2],
+    [0, 3, 2, 1],
+    [1, 0, 2, 3],
+    [1, 0, 3, 2],
+    [1, 2, 0, 3],
+    [1, 2, 3, 0],
+    [1, 3, 0, 2],
+    [1, 3, 2, 0],
+    [2, 0, 1, 3],
+    [2, 0, 3, 1],
+    [2, 1, 0, 3],
+    [2, 1, 3, 0],
+    [2, 3, 0, 1],
+    [2, 3, 1, 0],
+    [3, 0, 1, 2],
+    [3, 0, 2, 1],
+    [3, 1, 0, 2],
+    [3, 1, 2, 0],
+    [3, 2, 0, 1],
+    [3, 2, 1, 0],
 ];
 
 fn decrypt_blocks(seed: u16, data: &mut [u8; ENCRYPTED_LEN]) {
@@ -60,7 +80,9 @@ fn main() {
     let pid = u32::from_le_bytes(raw[0x00..0x04].try_into().unwrap());
     let checksum = u16::from_le_bytes(raw[0x06..0x08].try_into().unwrap());
     let shift = (pid >> 0xD) % 24;
-    println!("slot {slot} @ {slot_addr:#x}: pid={pid:#010x} checksum={checksum:#06x} shift={shift}");
+    println!(
+        "slot {slot} @ {slot_addr:#x}: pid={pid:#010x} checksum={checksum:#06x} shift={shift}"
+    );
 
     let mut encrypted: [u8; ENCRYPTED_LEN] = raw[0x08..0x08 + ENCRYPTED_LEN].try_into().unwrap();
     decrypt_blocks(checksum, &mut encrypted);

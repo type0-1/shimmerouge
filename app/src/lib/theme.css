@@ -148,3 +148,14 @@ button {
 .tier-dot.tier-prismatic { background: linear-gradient(90deg, #ff6ad5, #ffd36a, #6affc0, #6ad5ff, #c06aff); animation: tier-prismatic-cycle 3.5s linear infinite; }
 .tier-dot.tier-fossil_touched { background: var(--tier-fossil); }
 .tier-dot.tier-void { background: var(--tier-void); animation: tier-void-drift 5s ease-in-out infinite; }
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    scroll-behavior: auto !important;
+    transition-duration: 0.01ms !important;
+  }
+}

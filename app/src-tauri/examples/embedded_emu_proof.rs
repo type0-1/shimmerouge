@@ -43,7 +43,9 @@ fn main() {
         std::process::exit(2);
     };
     let rom = PathBuf::from(rom);
-    let dump_dir = std::env::var("SHIMMEROGUE_DUMP_DIR").ok().map(PathBuf::from);
+    let dump_dir = std::env::var("SHIMMEROGUE_DUMP_DIR")
+        .ok()
+        .map(PathBuf::from);
     if let Some(d) = &dump_dir {
         std::fs::create_dir_all(d).expect("creating the dump directory");
     }
@@ -106,7 +108,11 @@ fn main() {
     for _ in 0..8 {
         let (seq, bytes) = shared.frame_rgba();
         if bytes.len() != FRAME_WIDTH * FRAME_HEIGHT * 4 {
-            failures.push(format!("frame is {} bytes, expected {}", bytes.len(), FRAME_WIDTH * FRAME_HEIGHT * 4));
+            failures.push(format!(
+                "frame is {} bytes, expected {}",
+                bytes.len(),
+                FRAME_WIDTH * FRAME_HEIGHT * 4
+            ));
             break;
         }
         seqs.push(seq);
@@ -234,7 +240,9 @@ fn main() {
 
     let runner = EmuRunner::spawn(Config::default());
     let shared = runner.shared().clone();
-    runner.load_rom_paused(rom.clone(), None).expect("booting the ROM");
+    runner
+        .load_rom_paused(rom.clone(), None)
+        .expect("booting the ROM");
 
     // Tap rather than hold: BW2 ignores a button held across its own screen
     // transitions, so holding A+START sits on the logo sequence forever. Stop
@@ -275,7 +283,9 @@ fn main() {
 
     // Through the live loop, not a synchronous write: the flood is applied by
     // the emulator thread immediately before each frame renders.
-    runner.flood_palette(Some(Bgr555::from_rgb8(255, 0, 255))).unwrap();
+    runner
+        .flood_palette(Some(Bgr555::from_rgb8(255, 0, 255)))
+        .unwrap();
     let seq_at_flood = shared.seq();
     wait_for_seq(&shared, seq_at_flood + 3, Duration::from_secs(5));
     let (_, flooded) = shared.frame_rgba();
@@ -352,7 +362,10 @@ fn main() {
         bank_during.first(),
         bank_after.first()
     );
-    if bank_during.iter().all(|c| *c == Bgr555::from_rgb8(0, 255, 0).0) {
+    if bank_during
+        .iter()
+        .all(|c| *c == Bgr555::from_rgb8(0, 255, 0).0)
+    {
         pass("the single-bank override reached palette RAM");
     } else {
         failures.push("the single-bank override did not reach palette RAM".into());
@@ -373,7 +386,10 @@ fn main() {
 
     let probe = runner.probe(120).expect("probing");
     println!("  frame {}", probe.frame);
-    println!("  DISPCNT A = 0x{:08X}  B = 0x{:08X}", probe.dispcnt_a, probe.dispcnt_b);
+    println!(
+        "  DISPCNT A = 0x{:08X}  B = 0x{:08X}",
+        probe.dispcnt_a, probe.dispcnt_b
+    );
     println!(
         "  OBJ ext-pal (bit 31): A={} B={}   BG ext-pal (bit 30): A={} B={}",
         probe.obj_extpal_a, probe.obj_extpal_b, probe.bg_extpal_a, probe.bg_extpal_b
@@ -416,9 +432,11 @@ fn main() {
     // =====================================================================
     section("verdict");
     if failures.is_empty() {
-        println!("PASS: the emulator thread runs at the real DS rate, publishes live frames, \
+        println!(
+            "PASS: the emulator thread runs at the real DS rate, publishes live frames, \
                   accepts input that measurably changes emulator state, and the recolor \
-                  mechanism works through the running loop.");
+                  mechanism works through the running loop."
+        );
     } else {
         for f in &failures {
             println!("FAIL: {f}");
@@ -496,7 +514,13 @@ fn read_obj_bank(runner: &EmuRunner, bank: u8) -> Vec<u16> {
     let offset = Engine::A.obj_palette_base() + bank as u32 * 32;
     runner
         .read_palette(offset, 32)
-        .map(|raw| raw.as_chunks::<2>().0.iter().map(|p| u16::from_le_bytes(*p)).collect())
+        .map(|raw| {
+            raw.as_chunks::<2>()
+                .0
+                .iter()
+                .map(|p| u16::from_le_bytes(*p))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -504,7 +528,10 @@ fn wait_for_seq(shared: &app_lib::embedded::runner::EmuShared, target: u64, time
     let deadline = Instant::now() + timeout;
     while shared.seq() < target {
         if Instant::now() > deadline {
-            eprintln!("  (timed out waiting for frame {target}, at {})", shared.seq());
+            eprintln!(
+                "  (timed out waiting for frame {target}, at {})",
+                shared.seq()
+            );
             return;
         }
         std::thread::sleep(Duration::from_millis(5));
@@ -545,7 +572,11 @@ fn distinct_colors(rgba: &[u8]) -> usize {
 }
 
 fn pct(n: usize, total: usize) -> f64 {
-    if total == 0 { 0.0 } else { n as f64 * 100.0 / total as f64 }
+    if total == 0 {
+        0.0
+    } else {
+        n as f64 * 100.0 / total as f64
+    }
 }
 
 fn write_png(path: &Path, rgba: &[u8], width: u32, height: u32) {

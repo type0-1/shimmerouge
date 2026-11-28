@@ -32,10 +32,25 @@
   import DraftOverlay from "./DraftOverlay.svelte";
   import WarningOverlay from "./WarningOverlay.svelte";
   import RunOverOverlay from "./RunOverOverlay.svelte";
+  import RunSetupHome from "./RunSetupHome.svelte";
+  import { loadRunSetup } from "$lib/runSetup";
+  import { loadUiPreferences, saveUiPreference } from "$lib/uiPreferences";
+
+  let setupReady = $state(false);
+  let showRunHome = $state(false);
 
   onMount(() => {
+    compactMode.set(loadUiPreferences().compactMode);
+    const unsubscribeCompactMode = compactMode.subscribe((value) =>
+      saveUiPreference("compactMode", value),
+    );
+    showRunHome = loadRunSetup() === null;
+    setupReady = true;
     initAppListeners();
-    return () => teardownAppListeners();
+    return () => {
+      unsubscribeCompactMode();
+      teardownAppListeners();
+    };
   });
 
   const anyOverlayActive = $derived(
@@ -49,19 +64,39 @@
     <button
       class="icon-btn"
       title={$compactMode ? "Expand panel" : "Collapse to compact strip"}
+      aria-label={$compactMode ? "Expand dashboard" : "Collapse dashboard"}
       onclick={() => compactMode.set(!$compactMode)}
     >
       {$compactMode ? "▸▸" : "◂▸"}
     </button>
     <span class="brand">Shimmerogue</span>
-    <button class="icon-btn" title="Debug controls" onclick={() => devPanelOpen.set(!$devPanelOpen)}>
+    <button class="setup-btn" onclick={() => (showRunHome = !showRunHome)}>
+      <span aria-hidden="true">＋</span>
+      {showRunHome ? "Dashboard" : "How to start"}
+    </button>
+    <button
+      class="icon-btn"
+      title="Debug controls"
+      aria-label="Toggle developer controls"
+      aria-pressed={$devPanelOpen}
+      onclick={() => devPanelOpen.set(!$devPanelOpen)}
+    >
       ⚙
     </button>
   </div>
 
   <DevPanel open={$devPanelOpen} />
 
-  {#if showCompact}
+  {#if !setupReady}
+    <div class="loading-state">Loading Shimmerogue…</div>
+  {:else if showRunHome}
+    <RunSetupHome
+      initialMode={$runState?.mode ?? "classic"}
+      connected={$runState?.connected ?? false}
+      onContinue={() => (showRunHome = false)}
+      onStarted={() => (showRunHome = false)}
+    />
+  {:else if showCompact}
     <CompactStrip team={$team} area={$area} onExpand={() => compactMode.set(false)} />
   {:else}
     <RunHeader run={$runState} />
@@ -138,6 +173,40 @@
   .icon-btn:hover {
     color: var(--text-0);
     background: var(--bg-3);
+  }
+
+  .icon-btn:focus-visible,
+  .setup-btn:focus-visible,
+  .vault-btn:focus-visible {
+    outline: 2px solid var(--tier-stormborn);
+    outline-offset: 2px;
+  }
+
+  .setup-btn {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+    padding: 4px 8px;
+    background: var(--bg-2);
+    color: var(--text-1);
+    font-size: 11px;
+    font-weight: 600;
+    -webkit-app-region: no-drag;
+  }
+
+  .setup-btn:hover {
+    border-color: var(--accent);
+    color: var(--text-0);
+  }
+
+  .loading-state {
+    display: grid;
+    flex: 1;
+    place-items: center;
+    color: var(--text-2);
+    font-size: 12px;
   }
 
   .scroll-body {

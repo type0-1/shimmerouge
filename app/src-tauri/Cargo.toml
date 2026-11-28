@@ -40,6 +40,8 @@ rand = "0.9"
 # submodule to be checked out:
 #   git submodule update --init app/src-tauri/melonDS
 melonds-sys = { path = "melonds-sys" }
+cpal = "0.15"
+rtrb = "0.3"
 
 
 # Read the optimization guideline for more details: https://tauri.app/concept/size/#cargo-configuration

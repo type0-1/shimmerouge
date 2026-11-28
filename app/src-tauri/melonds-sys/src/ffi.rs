@@ -53,6 +53,7 @@ unsafe extern "C" {
     ) -> i32;
     pub fn mds_boot(shim: *mut MdsShim, rom_name: *const c_char) -> i32;
     pub fn mds_run_frame(shim: *mut MdsShim) -> u32;
+    pub fn mds_read_audio(shim: *mut MdsShim, out: *mut i16, max_frames: u32) -> i32;
     pub fn mds_is_running(shim: *const MdsShim) -> i32;
     pub fn mds_frame_count(shim: *const MdsShim) -> u32;
     pub fn mds_stop_reason(shim: *const MdsShim) -> i32;

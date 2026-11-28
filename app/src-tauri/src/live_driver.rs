@@ -4,11 +4,9 @@
 //! check that rolls a real variant (`rules_engine`) the moment a new wild
 //! encounter's enemy Pokemon shows up.
 //!
-//! The run timer only advances while a live read actually succeeds - a
-//! stopped clock would be ambiguous ("is this frozen because nothing's
-//! playing, or because something broke?"), so `RunState.connected` is
-//! emitted every tick regardless, letting the UI show "waiting for game"
-//! instead of a timer that silently does nothing.
+//! The run timer advances only after a run is started and a live read
+//! succeeds. `RunState.connected` is emitted every tick regardless, letting
+//! the UI show "waiting for game" before a run or during a connection loss.
 //!
 //! If RetroArch isn't running or isn't reachable, the read simply fails for
 //! that tick and the previous team state is left alone - no flicker to an
@@ -26,13 +24,15 @@
 
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::gen5_party::{decrypt_party_pokemon, PartyPokemon, PARTY_SLOT_STRIDE};
+use crate::gen5_party::{PARTY_SLOT_STRIDE, PartyPokemon, decrypt_party_pokemon};
 use crate::mock;
 use crate::persistence;
 use crate::retroarch_bridge::RetroArchClient;
 use crate::rules_engine::{self, OddsTable};
 use crate::state::{AppState, LOG_CAP};
-use crate::types::{AreaState, LogEntry, LogKind, SlotStatus, TeamSlot, VariantReveal, VariantTier};
+use crate::types::{
+    AreaState, LogEntry, LogKind, SlotStatus, TeamSlot, VariantReveal, VariantTier,
+};
 use crate::white2_addresses::{
     CURRENT_ZONE_OFFSET, ENEMY_BASE, MAIN_POINTER_ADDR, PARENT_ZONE_OFFSET, PARTY_BASE,
     PARTY_COUNT, TRAINER_IDS,
@@ -44,8 +44,16 @@ const PARTY_SIZE: usize = 6;
 
 pub fn start_driver(app: AppHandle) {
     let store_path = persistence::store_path(&app);
-    let mut store = store_path.as_deref().map(persistence::load).unwrap_or_default();
-    let mut current_save_key: Option<String> = None;
+    let store = store_path
+        .as_deref()
+        .map(persistence::load)
+        .unwrap_or_default();
+    {
+        let state = app.state::<AppState>();
+        let mut persisted = state.persistence.lock().unwrap();
+        persisted.store = store;
+        persisted.store_path = store_path;
+    }
 
     std::thread::spawn(move || {
         // PID of the enemy Pokemon last seen at `ENEMY_BASE`, so a wild
@@ -63,40 +71,44 @@ pub fn start_driver(app: AppHandle) {
             let read = client.as_ref().and_then(read_live_team);
             let connected = read.is_some();
 
+            let mut persisted = state.persistence.lock().unwrap();
             let mut run = state.run.lock().unwrap();
             run.connected = connected;
 
             if let Some((team, (trainer_id, secret_id))) = read {
                 let key = persistence::save_key(trainer_id, secret_id);
-                if current_save_key.as_deref() != Some(key.as_str()) {
+                if persisted.current_save_key.as_deref() != Some(key.as_str()) {
                     // First tick ever, or the loaded save changed underneath
                     // us (RetroArch loaded a different save file) - (re)seed
                     // run_number/timer_seconds from whatever's on disk for
                     // this save's identity, creating a fresh record if new.
-                    let record = persistence::resolve_record(&mut store, &key);
+                    let record = persistence::resolve_record(&mut persisted.store, &key);
                     run.run_number = record.run_number;
                     run.timer_seconds = record.timer_seconds;
-                    current_save_key = Some(key);
+                    run.mode = record.setup.mode;
+                    persisted.current_save_key = Some(key.clone());
                 }
 
-                run.timer_seconds += 1;
-                if let Some(key) = &current_save_key {
-                    if let Some(record) = store.saves.get_mut(key) {
+                if let Some(record) = persisted.store.saves.get_mut(&key) {
+                    if record.started {
+                        run.timer_seconds += 1;
                         record.timer_seconds = run.timer_seconds;
                     }
                 }
-                if let Some(path) = &store_path {
-                    persistence::save(path, &store);
+                if let Some(path) = &persisted.store_path {
+                    persistence::save(path, &persisted.store);
                 }
 
                 *state.team.lock().unwrap() = team.clone();
                 let run_snapshot = run.clone();
                 drop(run);
+                drop(persisted);
                 let _ = app.emit("run:update", run_snapshot);
                 let _ = app.emit("team:update", team);
             } else {
                 let run_snapshot = run.clone();
                 drop(run);
+                drop(persisted);
                 let _ = app.emit("run:update", run_snapshot);
             }
 
@@ -229,7 +241,9 @@ fn read_live_area(client: &RetroArchClient) -> Option<AreaState> {
 /// having no wild/trainer distinction at all, so it was removed. See
 /// `check_wild_encounter`'s doc comment for the resulting limitation.
 fn read_enemy_slot_0(client: &RetroArchClient) -> Option<(u32, PartyPokemon)> {
-    let raw = client.read_core_memory(ENEMY_BASE, PARTY_SLOT_STRIDE).ok()?;
+    let raw = client
+        .read_core_memory(ENEMY_BASE, PARTY_SLOT_STRIDE)
+        .ok()?;
     if raw.len() != PARTY_SLOT_STRIDE {
         return None;
     }
@@ -297,7 +311,11 @@ fn check_wild_encounter(
     let mut log = state.log.lock().unwrap();
     let entry = LogEntry {
         timestamp: mock::now_iso(),
-        message: format!("A {} {} appeared in the wild!", tier.display_name(), species),
+        message: format!(
+            "A {} {} appeared in the wild!",
+            tier.display_name(),
+            species
+        ),
         kind: LogKind::Catch,
     };
     log.insert(0, entry.clone());

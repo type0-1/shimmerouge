@@ -22,6 +22,7 @@
 //!   framebuffer double buffer.
 //! * [`commands`] -- the `emu_*` Tauri commands and the Emulator window.
 
+mod audio;
 pub mod commands;
 pub mod input;
 pub mod runner;

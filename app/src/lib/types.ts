@@ -18,7 +18,7 @@ export interface RunState {
   currency: number;
   isGoldenRun: boolean;
   /** Whether the live memory bridge can currently reach RetroArch + the
-   * running game. `timerSeconds` only advances while this is true. */
+   * running game. `timerSeconds` advances only for a started run while this is true. */
   connected: boolean;
 }
 

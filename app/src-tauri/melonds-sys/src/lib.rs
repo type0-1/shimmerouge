@@ -154,8 +154,8 @@ pub struct Config {
     /// Run the software 3D rasteriser on its own thread. Leave `false` for
     /// deterministic frame stepping.
     pub threaded_3d: bool,
-    /// SPU output rate. The SPU runs regardless -- games read its registers --
-    /// output just goes nowhere unless something drains it.
+    /// SPU output rate. The embedded runner sets this to the default audio
+    /// device's rate and drains samples through [`Emulator::read_audio`].
     pub sample_rate: f64,
 }
 
@@ -446,6 +446,21 @@ impl Emulator {
     /// normal frame, 0 if the console isn't running).
     pub fn run_frame(&mut self) -> u32 {
         unsafe { ffi::mds_run_frame(self.raw) }
+    }
+
+    /// Reads up to `out.len() / 2` stereo PCM frames into an interleaved
+    /// signed 16-bit left/right buffer. Returns the number of frames read.
+    pub fn read_audio(&mut self, out: &mut [i16]) -> Result<usize> {
+        if out.len() % 2 != 0 {
+            return Err(Error::local(ffi::MDS_ERR_BAD_ARG, "audio buffer length must be even"));
+        }
+        let max_frames = u32::try_from(out.len() / 2)
+            .map_err(|_| Error::local(ffi::MDS_ERR_BAD_ARG, "audio buffer is too large"))?;
+        let frames = unsafe { ffi::mds_read_audio(self.raw, out.as_mut_ptr(), max_frames) };
+        if frames < 0 {
+            return Err(Error::from_code(frames));
+        }
+        Ok(frames as usize)
     }
 
     /// Runs up to `n` frames, stopping early if the console stops. Returns how

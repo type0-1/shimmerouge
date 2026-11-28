@@ -35,6 +35,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use super::audio::AudioOutput;
 use melonds_sys::{
     Bgr555, Config, Emulator, Engine, Keys, LogLevel, MDS_PALETTE_SIZE, MDS_SCREEN_HEIGHT,
     MDS_SCREEN_WIDTH, PALETTE_BANK_BYTES, PALETTE_BANK_COLORS, SCREEN_PIXELS,
@@ -47,7 +48,7 @@ use melonds_sys::{
 /// The DS's real vertical refresh. **Not 60** -- a DS frame is 355*263 dot
 /// clocks at 33.513982 MHz, which comes out at 59.8261 Hz. Pacing at a round
 /// 60 drifts about one frame every four seconds, which is visible as a
-/// periodic hitch in scrolling and audible once audio exists.
+/// periodic hitch in scrolling and as audio cadence drift.
 pub const DS_FRAME_RATE: f64 = 59.8261;
 
 /// Published frames stack the two screens vertically into one image, so the
@@ -103,7 +104,10 @@ pub struct EmuShared {
 impl EmuShared {
     fn new() -> Self {
         EmuShared {
-            frame: Mutex::new(FrameSlot { seq: 0, bytes: vec![0u8; FRAME_BYTES] }),
+            frame: Mutex::new(FrameSlot {
+                seq: 0,
+                bytes: vec![0u8; FRAME_BYTES],
+            }),
             seq: AtomicU64::new(0),
             frame_count: AtomicU32::new(0),
             fps_centi: AtomicU32::new(0),
@@ -134,8 +138,13 @@ impl EmuShared {
     }
 
     pub fn set_speed(&self, speed: f32) {
-        let clamped = if speed <= 0.0 { 0.0 } else { speed.clamp(0.05, 16.0) };
-        self.speed_centi.store((clamped * 100.0) as u32, Ordering::Relaxed);
+        let clamped = if speed <= 0.0 {
+            0.0
+        } else {
+            speed.clamp(0.05, 16.0)
+        };
+        self.speed_centi
+            .store((clamped * 100.0) as u32, Ordering::Relaxed);
     }
 
     pub fn is_paused(&self) -> bool {
@@ -190,7 +199,8 @@ impl EmuShared {
     pub fn encode_frame(&self, since_seq: u64) -> Vec<u8> {
         let slot = self.frame.lock().unwrap();
         let fresh = slot.seq != since_seq;
-        let mut out = Vec::with_capacity(FRAME_HEADER_BYTES + if fresh { slot.bytes.len() } else { 0 });
+        let mut out =
+            Vec::with_capacity(FRAME_HEADER_BYTES + if fresh { slot.bytes.len() } else { 0 });
         out.extend_from_slice(&slot.seq.to_le_bytes());
         out.extend_from_slice(&(FRAME_WIDTH as u32).to_le_bytes());
         out.extend_from_slice(&(FRAME_HEIGHT as u32).to_le_bytes());
@@ -241,21 +251,40 @@ pub enum EmuCommand {
         reply: Sender<Result<String, String>>,
     },
     SetKeys(Keys),
-    Touch { x: u16, y: u16 },
+    Touch {
+        x: u16,
+        y: u16,
+    },
     ReleaseTouch,
     /// Advance exactly `frames` frames even while paused, for frame-stepping.
-    Step { frames: u32, reply: Sender<u32> },
+    Step {
+        frames: u32,
+        reply: Sender<u32>,
+    },
     SetPaletteOverride(Option<PaletteOverride>),
     /// Flood all 2KB of `GPU::Palette` with one colour. The visual smoke test
     /// from `examples/palette_recolor_proof.rs`, exposed so it can be fired at
     /// the live window.
     FloodPalette(Option<Bgr555>),
-    ReadMainRam { addr: u32, len: u32, reply: Sender<Result<Vec<u8>, String>> },
+    ReadMainRam {
+        addr: u32,
+        len: u32,
+        reply: Sender<Result<Vec<u8>, String>>,
+    },
     /// Reads `GPU::Palette`. Needed from outside the thread to verify that a
     /// cleared override really put the original bytes back.
-    ReadPalette { offset: u32, len: u32, reply: Sender<Result<Vec<u8>, String>> },
-    Probe { sample_frames: u32, reply: Sender<GpuProbe> },
-    FlushSave { reply: Sender<Result<(), String>> },
+    ReadPalette {
+        offset: u32,
+        len: u32,
+        reply: Sender<Result<Vec<u8>, String>>,
+    },
+    Probe {
+        sample_frames: u32,
+        reply: Sender<GpuProbe>,
+    },
+    FlushSave {
+        reply: Sender<Result<(), String>>,
+    },
     Shutdown,
 }
 
@@ -323,7 +352,11 @@ impl EmuRunner {
             })
             .expect("spawning the emulator thread");
 
-        Arc::new(EmuRunner { shared, tx, join: Mutex::new(Some(join)) })
+        Arc::new(EmuRunner {
+            shared,
+            tx,
+            join: Mutex::new(Some(join)),
+        })
     }
 
     pub fn shared(&self) -> &Arc<EmuShared> {
@@ -373,7 +406,12 @@ impl EmuRunner {
         // rather than tight, because a cold page cache on a 512MB dump is
         // slow and timing out here would look like a crash.
         self.request(
-            |reply| EmuCommand::LoadRom { rom, save, start_paused, reply },
+            |reply| EmuCommand::LoadRom {
+                rom,
+                save,
+                start_paused,
+                reply,
+            },
             Duration::from_secs(60),
         )?
     }
@@ -421,11 +459,20 @@ impl EmuRunner {
 
     pub fn probe(&self, sample_frames: u32) -> Result<GpuProbe, String> {
         let timeout = Duration::from_secs(10) + Duration::from_millis(sample_frames as u64 * 5);
-        self.request(|reply| EmuCommand::Probe { sample_frames, reply }, timeout)
+        self.request(
+            |reply| EmuCommand::Probe {
+                sample_frames,
+                reply,
+            },
+            timeout,
+        )
     }
 
     pub fn flush_save(&self) -> Result<(), String> {
-        self.request(|reply| EmuCommand::FlushSave { reply }, Duration::from_secs(30))?
+        self.request(
+            |reply| EmuCommand::FlushSave { reply },
+            Duration::from_secs(30),
+        )?
     }
 
     /// Asks the thread to stop and waits for it. Idempotent.
@@ -490,7 +537,10 @@ struct FpsMeter {
 
 impl FpsMeter {
     fn new() -> Self {
-        FpsMeter { window_start: Instant::now(), frames: 0 }
+        FpsMeter {
+            window_start: Instant::now(),
+            frames: 0,
+        }
     }
 
     /// Returns a new measurement once per window, `None` in between.
@@ -537,12 +587,24 @@ struct ThreadState {
     flood_saved: Option<Vec<u8>>,
     /// The same, for the single-bank override: `(engine, bank, original)`.
     override_saved: Option<(Engine, u8, [Bgr555; PALETTE_BANK_COLORS])>,
+    audio_scratch: Vec<i16>,
 }
 
-fn emu_thread(shared: Arc<EmuShared>, rx: Receiver<EmuCommand>, config: Config) {
+fn emu_thread(shared: Arc<EmuShared>, rx: Receiver<EmuCommand>, mut config: Config) {
     // The core logs hardware-quirk warnings constantly during normal play;
     // anything below Error is noise in a GUI app's stderr.
     melonds_sys::set_log_level(LogLevel::Error);
+
+    let mut audio = match AudioOutput::new() {
+        Ok(output) => {
+            config.sample_rate = output.sample_rate();
+            Some(output)
+        }
+        Err(error) => {
+            eprintln!("game audio unavailable: {error}");
+            None
+        }
+    };
 
     let mut state = ThreadState {
         emu: None,
@@ -552,6 +614,7 @@ fn emu_thread(shared: Arc<EmuShared>, rx: Receiver<EmuCommand>, config: Config) 
         flood: None,
         flood_saved: None,
         override_saved: None,
+        audio_scratch: vec![0; 4096],
     };
     let mut clock = FrameClock::new();
     let mut meter = FpsMeter::new();
@@ -561,7 +624,7 @@ fn emu_thread(shared: Arc<EmuShared>, rx: Receiver<EmuCommand>, config: Config) 
         loop {
             match rx.try_recv() {
                 Ok(cmd) => {
-                    if !handle_command(cmd, &mut state, &shared, &config) {
+                    if !handle_command(cmd, &mut state, &shared, &config, &mut audio) {
                         break 'outer;
                     }
                 }
@@ -578,7 +641,7 @@ fn emu_thread(shared: Arc<EmuShared>, rx: Receiver<EmuCommand>, config: Config) 
             shared.fps_centi.store(0, Ordering::Relaxed);
             match rx.recv_timeout(IDLE_POLL) {
                 Ok(cmd) => {
-                    if !handle_command(cmd, &mut state, &shared, &config) {
+                    if !handle_command(cmd, &mut state, &shared, &config, &mut audio) {
                         break 'outer;
                     }
                 }
@@ -609,12 +672,22 @@ fn emu_thread(shared: Arc<EmuShared>, rx: Receiver<EmuCommand>, config: Config) 
             shared.set_paused(true);
             continue;
         }
+        drain_audio(
+            emu,
+            audio.as_mut(),
+            &mut state.audio_scratch,
+            shared.speed(),
+        );
 
-        shared.frame_count.store(emu.frame_count(), Ordering::Relaxed);
+        shared
+            .frame_count
+            .store(emu.frame_count(), Ordering::Relaxed);
         publish_frame(emu, &mut state.scratch, &shared);
 
         if let Some(fps) = meter.tick() {
-            shared.fps_centi.store((fps * 100.0) as u32, Ordering::Relaxed);
+            shared
+                .fps_centi
+                .store((fps * 100.0) as u32, Ordering::Relaxed);
         }
 
         clock.pace(shared.speed());
@@ -638,11 +711,17 @@ fn handle_command(
     state: &mut ThreadState,
     shared: &EmuShared,
     config: &Config,
+    audio: &mut Option<AudioOutput>,
 ) -> bool {
     match cmd {
         EmuCommand::Shutdown => return false,
 
-        EmuCommand::LoadRom { rom, save, start_paused, reply } => {
+        EmuCommand::LoadRom {
+            rom,
+            save,
+            start_paused,
+            reply,
+        } => {
             let result = load_rom(state, shared, config, &rom, save.as_deref());
             match &result {
                 Ok(code) => {
@@ -687,9 +766,12 @@ fn handle_command(
                     if emu.run_frame() == 0 {
                         break;
                     }
+                    drain_audio(emu, audio.as_mut(), &mut state.audio_scratch, 0.0);
                     ran += 1;
                 }
-                shared.frame_count.store(emu.frame_count(), Ordering::Relaxed);
+                shared
+                    .frame_count
+                    .store(emu.frame_count(), Ordering::Relaxed);
                 publish_frame(emu, &mut state.scratch, shared);
             }
             let _ = reply.send(ran);
@@ -759,10 +841,16 @@ fn handle_command(
             let _ = reply.send(result);
         }
 
-        EmuCommand::Probe { sample_frames, reply } => {
+        EmuCommand::Probe {
+            sample_frames,
+            reply,
+        } => {
             let probe = match state.emu.as_mut() {
-                Some(emu) => run_probe(emu, sample_frames),
-                None => GpuProbe { error: Some("no ROM loaded".into()), ..Default::default() },
+                Some(emu) => run_probe(emu, sample_frames, &mut state.audio_scratch),
+                None => GpuProbe {
+                    error: Some("no ROM loaded".into()),
+                    ..Default::default()
+                },
             };
             if let Some(emu) = state.emu.as_mut() {
                 publish_frame(emu, &mut state.scratch, shared);
@@ -779,6 +867,22 @@ fn handle_command(
         }
     }
     true
+}
+
+fn drain_audio(
+    emu: &mut Emulator,
+    output: Option<&mut AudioOutput>,
+    scratch: &mut [i16],
+    speed: f32,
+) {
+    match emu.read_audio(scratch) {
+        Ok(frames) => {
+            if let Some(output) = output {
+                output.push_pcm(&scratch[..frames * 2], speed);
+            }
+        }
+        Err(error) => eprintln!("reading emulator audio: {error}"),
+    }
 }
 
 fn load_rom(
@@ -873,7 +977,7 @@ fn publish_frame(emu: &Emulator, scratch: &mut Vec<u8>, shared: &EmuShared) {
 ///
 /// Runs the sample frames back to back with no pacing, so asking for a second
 /// of game time costs a tens-of-milliseconds hitch rather than a second.
-fn run_probe(emu: &mut Emulator, sample_frames: u32) -> GpuProbe {
+fn run_probe(emu: &mut Emulator, sample_frames: u32, audio_scratch: &mut [i16]) -> GpuProbe {
     let mut probe = GpuProbe {
         frame: emu.frame_count(),
         sample_frames,
@@ -911,6 +1015,7 @@ fn run_probe(emu: &mut Emulator, sample_frames: u32) -> GpuProbe {
         if emu.run_frame() == 0 {
             break;
         }
+        drain_audio(emu, None, audio_scratch, 0.0);
         let current = match emu.palette(0, MDS_PALETTE_SIZE as u32) {
             Ok(p) => p,
             Err(e) => {
@@ -1001,8 +1106,14 @@ mod tests {
         let empty = shared.encode_frame(0);
         assert_eq!(empty.len(), FRAME_HEADER_BYTES);
         assert_eq!(u64::from_le_bytes(empty[0..8].try_into().unwrap()), 0);
-        assert_eq!(u32::from_le_bytes(empty[8..12].try_into().unwrap()), FRAME_WIDTH as u32);
-        assert_eq!(u32::from_le_bytes(empty[12..16].try_into().unwrap()), FRAME_HEIGHT as u32);
+        assert_eq!(
+            u32::from_le_bytes(empty[8..12].try_into().unwrap()),
+            FRAME_WIDTH as u32
+        );
+        assert_eq!(
+            u32::from_le_bytes(empty[12..16].try_into().unwrap()),
+            FRAME_HEIGHT as u32
+        );
 
         // Any other `since` value is treated as stale and gets the pixels.
         let full = shared.encode_frame(u64::MAX);
@@ -1027,7 +1138,11 @@ mod tests {
 
         assert_eq!(shared.frame.lock().unwrap().bytes.as_ptr(), scratch_ptr);
         assert_eq!(scratch.as_ptr(), published_before);
-        assert_eq!(shared.seq.load(Ordering::Relaxed), 0, "seq mirror lags until stored");
+        assert_eq!(
+            shared.seq.load(Ordering::Relaxed),
+            0,
+            "seq mirror lags until stored"
+        );
         assert_eq!(shared.frame.lock().unwrap().seq, 1);
     }
 
@@ -1046,7 +1161,11 @@ mod tests {
         shared.set_speed(1000.0);
         assert_eq!(shared.speed(), 16.0);
         shared.set_speed(-5.0);
-        assert_eq!(shared.speed(), 0.0, "negative is read as unlimited, not as reverse");
+        assert_eq!(
+            shared.speed(),
+            0.0,
+            "negative is read as unlimited, not as reverse"
+        );
         shared.set_speed(0.0001);
         assert_eq!(shared.speed(), 0.05);
     }
@@ -1076,7 +1195,10 @@ mod tests {
         // The deadline must be at "now", not 99 periods in the past -- so the
         // loop runs one frame per period from here rather than sprinting to
         // work off a hundred frames of debt.
-        assert!(clock.next.elapsed() < period, "clock should have resynced to now");
+        assert!(
+            clock.next.elapsed() < period,
+            "clock should have resynced to now"
+        );
     }
 
     #[test]
@@ -1098,7 +1220,10 @@ mod tests {
         }
         meter.window_start = Instant::now() - Duration::from_secs(1);
         let fps = meter.tick().expect("a full window should report");
-        assert!(fps > 50.0 && fps < 150.0, "got {fps} from 101 frames in ~1s");
+        assert!(
+            fps > 50.0 && fps < 150.0,
+            "got {fps} from 101 frames in ~1s"
+        );
         // And it starts a fresh window rather than reporting every tick.
         assert!(meter.tick().is_none());
     }

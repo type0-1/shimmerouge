@@ -28,7 +28,9 @@ const PARENT_OFFSET: u32 = 0x18; // relative to the zone header copy
 const CHILD_OFFSET: u32 = 0x30; // relative to the zone header copy
 
 fn main() {
-    let addr = std::env::args().nth(1).unwrap_or_else(|| "127.0.0.1:55355".to_string());
+    let addr = std::env::args()
+        .nth(1)
+        .unwrap_or_else(|| "127.0.0.1:55355".to_string());
     let client = RetroArchClient::connect(&addr).expect("failed to open UDP socket");
 
     println!("Polling current/parent zone id once a second. Walk between areas now.");
@@ -68,7 +70,9 @@ fn read_zones(client: &RetroArchClient) -> Option<(u16, u16)> {
     let header_addr = base.wrapping_add(ZONE_HEADER_OFFSET);
 
     if std::env::var("DEBUG_DUMP").is_ok() {
-        eprintln!("main_ptr raw = {main_ptr:#010x}, masked base = {base:#010x}, header_addr = {header_addr:#010x}");
+        eprintln!(
+            "main_ptr raw = {main_ptr:#010x}, masked base = {base:#010x}, header_addr = {header_addr:#010x}"
+        );
         if let Ok(dump) = client.read_core_memory(header_addr, 0x32) {
             let hex: Vec<String> = dump.iter().map(|b| format!("{b:02x}")).collect();
             eprintln!("header bytes: {}", hex.join(" "));

@@ -98,8 +98,8 @@ fn emu_frame_returns_a_raw_binary_body_not_a_json_number_array() {
     // The whole point of the chosen transport. A Vec<u8> returned as JSON
     // would be ~2MB of text per frame instead of 384KB of bytes.
     let app = test_app();
-    let body = invoke(&app, "emu_frame", serde_json::json!({ "sinceSeq": 0 }))
-        .expect("emu_frame failed");
+    let body =
+        invoke(&app, "emu_frame", serde_json::json!({ "sinceSeq": 0 })).expect("emu_frame failed");
 
     let bytes = match body {
         InvokeResponseBody::Raw(b) => b,
@@ -119,19 +119,35 @@ fn key_events_round_trip_through_ipc_and_accumulate() {
 
     // A press before any ROM is loaded must be accepted, not rejected: the
     // window can have focus well before `emu_start`.
-    invoke(&app, "emu_key", serde_json::json!({ "token": "ArrowUp", "pressed": true }))
-        .expect("emu_key failed");
-    invoke(&app, "emu_key", serde_json::json!({ "token": "KeyX", "pressed": true }))
-        .expect("emu_key failed");
+    invoke(
+        &app,
+        "emu_key",
+        serde_json::json!({ "token": "ArrowUp", "pressed": true }),
+    )
+    .expect("emu_key failed");
+    invoke(
+        &app,
+        "emu_key",
+        serde_json::json!({ "token": "KeyX", "pressed": true }),
+    )
+    .expect("emu_key failed");
     // An unbound key must be ignored rather than erroring.
-    invoke(&app, "emu_key", serde_json::json!({ "token": "KeyP", "pressed": true }))
-        .expect("an unbound key should be accepted and ignored");
+    invoke(
+        &app,
+        "emu_key",
+        serde_json::json!({ "token": "KeyP", "pressed": true }),
+    )
+    .expect("an unbound key should be accepted and ignored");
 
     let held: Vec<String> = invoke_json(&app, "emu_held_keys", serde_json::json!({}));
     assert_eq!(held, vec!["ArrowUp".to_string(), "KeyX".to_string()]);
 
-    invoke(&app, "emu_key", serde_json::json!({ "token": "ArrowUp", "pressed": false }))
-        .expect("emu_key failed");
+    invoke(
+        &app,
+        "emu_key",
+        serde_json::json!({ "token": "ArrowUp", "pressed": false }),
+    )
+    .expect("emu_key failed");
     let held: Vec<String> = invoke_json(&app, "emu_held_keys", serde_json::json!({}));
     assert_eq!(held, vec!["KeyX".to_string()]);
 
@@ -147,12 +163,18 @@ fn commands_needing_a_running_emulator_fail_with_a_readable_message() {
     let err = invoke(&app, "emu_step", serde_json::json!({ "frames": 1 }))
         .expect_err("stepping with no emulator should fail");
     assert!(
-        err.as_str().unwrap_or_default().contains("not been started"),
+        err.as_str()
+            .unwrap_or_default()
+            .contains("not been started"),
         "unhelpful error: {err}"
     );
 
-    let err = invoke(&app, "emu_read_main_ram", serde_json::json!({ "addr": 0x0200_0000u32, "len": 16 }))
-        .expect_err("reading RAM with no emulator should fail");
+    let err = invoke(
+        &app,
+        "emu_read_main_ram",
+        serde_json::json!({ "addr": 0x0200_0000u32, "len": 16 }),
+    )
+    .expect_err("reading RAM with no emulator should fail");
     assert!(err.is_string(), "expected a string error, got {err}");
 }
 

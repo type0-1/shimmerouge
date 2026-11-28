@@ -1,6 +1,6 @@
 # Shimmerogue Event Contract (draft v0.1)
 
-Status: **draft, mock-data stage**. This is the interface between the Rust backend (game adapter + rules engine, running inside the Tauri app) and the web frontend (docked panel + Vault window). The frontend is being built against this contract using simulated/mock data, in parallel with backend work on the actual melonDS/RetroArch memory bridge. See `PROJECT_BRIEF.md` §4 for the lower-level adapter events (`battle_started`, `wild_encounter(species)`, `fainted(slot)`, `badge_earned(n)`, `area_changed(id)`, `whiteout`) that the rules engine consumes to produce the higher-level UI events below.
+Status: **draft; run setup/start state is connected, gameplay rule enforcement is still in progress**. This is the interface between the Rust backend (game adapter + rules engine, running inside the Tauri app) and the web frontend (docked panel + Vault window). See `PROJECT_BRIEF.md` §4 for the lower-level adapter events (`battle_started`, `wild_encounter(species)`, `fainted(slot)`, `badge_earned(n)`, `area_changed(id)`, `whiteout`) that the rules engine consumes to produce the higher-level UI events below.
 
 Transport: Tauri's event system. Rust → frontend is `emit`/`listen` (push). Frontend → Rust is `invoke` (request/response).
 
@@ -15,6 +15,7 @@ Transport: Tauri's event system. Rust → frontend is `emit`/`listen` (push). Fr
 | `rules:update` | `ActiveRules` | Cards drafted, level cap changes, strike count changes |
 | `area:update` | `AreaState` | Entering a new area, encounter-used flag changes, route event starts/ends |
 | `log:append` | `LogEntry` | Any loggable moment (catch, faint, badge, event) |
+| `log:reset` | `LogEntry[]` | A new run starts and its log replaces the previous run's log |
 | `variant:reveal` | `VariantReveal` | A variant roll resolves on a wild encounter |
 | `draft:open` | `DraftChoice` | Badge earned, draft starts (game pauses) |
 | `draft:resolved` | `{ pickedCardId: string }` | Player picks a card (game unpauses) |
@@ -31,6 +32,7 @@ Transport: Tauri's event system. Rust → frontend is `emit`/`listen` (push). Fr
 | `get_rules` | — | `ActiveRules` | Initial load / reconnect |
 | `get_area` | — | `AreaState` | Initial load / reconnect |
 | `get_log` | — | `LogEntry[]` | Initial load / reconnect |
+| `start_run` | `{ setup: RunSetup }` | `RunStartResult` | Starts a run for the connected save, resets run-scoped state, and persists the setup |
 | `get_vault` | — | `VaultData` | Open Vault window |
 | `pick_draft_card` | `{ cardId: string }` | `{}` | Player picks a draft card |
 | `acknowledge_warning` | — | `{}` | Player dismisses a rule warning |
@@ -52,7 +54,24 @@ interface RunState {
   timerSeconds: number;
   currency: number;
   isGoldenRun: boolean;
-  connected: boolean; // true iff the live bridge can currently reach RetroArch + the game; timerSeconds only advances while true
+  connected: boolean; // true iff the live bridge can currently reach RetroArch + the game; timerSeconds advances only for a started run while true
+}
+
+interface RunSetup {
+  mode: "classic" | "chaos" | "custom";
+  customRules: {
+    oneEncounterPerArea: boolean;
+    permadeath: boolean;
+    levelCap: boolean;
+  };
+}
+
+interface RunStartResult {
+  run: RunState;
+  setup: RunSetup;
+  rules: ActiveRules;
+  area: AreaState;
+  log: LogEntry[];
 }
 
 interface TeamSlot {
@@ -134,5 +153,7 @@ interface VaultData {
 ---
 
 ## Open items
-- Whether `run:update` ticks every second (timer) or the frontend runs its own local clock and only resyncs on other fields — matters for IPC volume. Default for mock stage: backend ticks once/sec.
 - Exact `RuleWarning` → in-game toast text duplication (the brief shows the same message appearing in both the game window overlay and the panel) — out of scope for this contract, handled by the backend's game-window-overlay effect separately.
+
+## Resolved decisions
+- The backend owns the run timer and emits `run:update` once per second; the frontend does not maintain an independent authoritative clock.

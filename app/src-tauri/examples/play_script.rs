@@ -78,7 +78,10 @@ fn main() {
     let code = runner
         .load_rom_paused(PathBuf::from(&rom), save.clone())
         .expect("booting the ROM");
-    println!("booted {code:?}{}", save.map_or(String::new(), |p| format!(" with save {}", p.display())));
+    println!(
+        "booted {code:?}{}",
+        save.map_or(String::new(), |p| format!(" with save {}", p.display()))
+    );
     println!("dumping to {}", dump_dir.display());
 
     for (i, step) in steps.iter().enumerate() {
@@ -93,7 +96,12 @@ fn main() {
                 runner.step(*n).unwrap();
                 runner.set_keys(Keys::none()).unwrap();
             }
-            Step::Tap { keys, on, off, times } => {
+            Step::Tap {
+                keys,
+                on,
+                off,
+                times,
+            } => {
                 for _ in 0..*times {
                     runner.set_keys(*keys).unwrap();
                     runner.step(*on).unwrap();
@@ -156,8 +164,17 @@ fn main() {
 enum Step {
     Wait(u32),
     Hold(Keys, u32),
-    Tap { keys: Keys, on: u32, off: u32, times: u32 },
-    Touch { x: u16, y: u16, frames: u32 },
+    Tap {
+        keys: Keys,
+        on: u32,
+        off: u32,
+        times: u32,
+    },
+    Touch {
+        x: u16,
+        y: u16,
+        frames: u32,
+    },
     Shot(String),
     Probe(u32),
 }
@@ -173,10 +190,11 @@ fn parse(script: &str) -> Result<Vec<Step>, String> {
 
 fn parse_step(step: &str) -> Result<Step, String> {
     let parts: Vec<&str> = step.split(':').collect();
-    let num = |s: &str| s.parse::<u32>().map_err(|_| format!("'{s}' is not a number"));
-    let btn = |s: &str| {
-        key_for_button_name(s).ok_or_else(|| format!("'{s}' is not a DS button"))
+    let num = |s: &str| {
+        s.parse::<u32>()
+            .map_err(|_| format!("'{s}' is not a number"))
     };
+    let btn = |s: &str| key_for_button_name(s).ok_or_else(|| format!("'{s}' is not a DS button"));
 
     Ok(match parts.as_slice() {
         ["wait", n] => Step::Wait(num(n)?),
@@ -187,7 +205,12 @@ fn parse_step(step: &str) -> Result<Step, String> {
             off: num(off)?,
             times: num(times)?,
         },
-        ["tap", b, times] => Step::Tap { keys: btn(b)?, on: 4, off: 16, times: num(times)? },
+        ["tap", b, times] => Step::Tap {
+            keys: btn(b)?,
+            on: 4,
+            off: 16,
+            times: num(times)?,
+        },
         ["touch", x, y, n] => Step::Touch {
             x: num(x)? as u16,
             y: num(y)? as u16,
@@ -206,12 +229,18 @@ fn parse_step(step: &str) -> Result<Step, String> {
 
 fn print_probe(p: &GpuProbe) {
     println!("  --- GPU probe at frame {} ---", p.frame);
-    println!("      DISPCNT A=0x{:08X}  B=0x{:08X}", p.dispcnt_a, p.dispcnt_b);
+    println!(
+        "      DISPCNT A=0x{:08X}  B=0x{:08X}",
+        p.dispcnt_a, p.dispcnt_b
+    );
     println!(
         "      OBJ ext-pal (bit 31): A={} B={}   BG ext-pal (bit 30): A={} B={}",
         p.obj_extpal_a, p.obj_extpal_b, p.bg_extpal_a, p.bg_extpal_b
     );
-    println!("      OBJ enabled (bit 12): A={} B={}", p.obj_enabled_a, p.obj_enabled_b);
+    println!(
+        "      OBJ enabled (bit 12): A={} B={}",
+        p.obj_enabled_a, p.obj_enabled_b
+    );
     println!(
         "      palette churn: {:.2} B/frame of 2048 over {} frames (peak {} B in one frame)",
         p.palette_churn_bytes as f64 / p.sample_frames.max(1) as f64,
@@ -248,14 +277,21 @@ fn describe_state(runner: &EmuRunner) -> String {
         let ptr = runner.read_main_ram(addr::MAIN_POINTER_ADDR, 4).ok()?;
         let main_ptr = u32::from_le_bytes(ptr.try_into().ok()?);
         let base = 0x0200_0000u32.wrapping_add(main_ptr & 0x00FF_FFFF);
-        let cur = runner.read_main_ram(base.wrapping_add(addr::CURRENT_ZONE_OFFSET), 2).ok()?;
-        let par = runner.read_main_ram(base.wrapping_add(addr::PARENT_ZONE_OFFSET), 2).ok()?;
+        let cur = runner
+            .read_main_ram(base.wrapping_add(addr::CURRENT_ZONE_OFFSET), 2)
+            .ok()?;
+        let par = runner
+            .read_main_ram(base.wrapping_add(addr::PARENT_ZONE_OFFSET), 2)
+            .ok()?;
         let cur = u16::from_le_bytes(cur.try_into().ok()?);
         let par = u16::from_le_bytes(par.try_into().ok()?);
         if cur > 2000 || par > 2000 {
             return None;
         }
-        Some(format!("zone {cur} ({})", app_lib::white2_zones::area_name(cur, par)))
+        Some(format!(
+            "zone {cur} ({})",
+            app_lib::white2_zones::area_name(cur, par)
+        ))
     })()
     .unwrap_or_else(|| "zone ?".to_string());
 
@@ -288,8 +324,11 @@ fn distinct_colors(rgba: &[u8]) -> usize {
 
 fn write_png(path: &Path, rgba: &[u8]) {
     let file = std::fs::File::create(path).expect("creating the PNG");
-    let mut encoder =
-        png::Encoder::new(std::io::BufWriter::new(file), FRAME_WIDTH as u32, FRAME_HEIGHT as u32);
+    let mut encoder = png::Encoder::new(
+        std::io::BufWriter::new(file),
+        FRAME_WIDTH as u32,
+        FRAME_HEIGHT as u32,
+    );
     encoder.set_color(png::ColorType::Rgba);
     encoder.set_depth(png::BitDepth::Eight);
     let mut writer = encoder.write_header().expect("writing the PNG header");

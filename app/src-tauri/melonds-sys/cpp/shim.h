@@ -113,6 +113,11 @@ int32_t mds_boot(MdsShim* shim, const char* rom_name);
 /// frame), or 0 if the console isn't running.
 uint32_t mds_run_frame(MdsShim* shim);
 
+/// Reads up to `max_frames` stereo PCM frames from the SPU's output queue.
+/// Samples are interleaved signed 16-bit left/right. Returns frames read,
+/// which may be fewer than requested, or a negative error code.
+int32_t mds_read_audio(MdsShim* shim, int16_t* out, uint32_t max_frames);
+
 int32_t mds_is_running(const MdsShim* shim);
 
 /// Frames completed since the last reset.

@@ -5,8 +5,8 @@
   let { team, area, onExpand }: { team: TeamSlot[]; area: AreaState | null; onExpand: () => void } = $props();
 </script>
 
-<div class="strip">
-  <button class="expand" onclick={onExpand} title="Expand panel">▸</button>
+<div class="strip" role="region" aria-label="Compact team and area summary">
+  <button class="expand" onclick={onExpand} title="Expand panel" aria-label="Expand dashboard">▸</button>
   <div class="bars">
     {#each team as slot (slot.slotIndex)}
       {#if slot.status !== "empty"}

@@ -122,9 +122,7 @@ pub fn emu_start(
         .filter(|p| !p.trim().is_empty())
         .or_else(|| std::env::var(ROM_ENV_VAR).ok())
         .filter(|p| !p.trim().is_empty())
-        .ok_or_else(|| {
-            format!("no ROM path given and ${ROM_ENV_VAR} is not set")
-        })?;
+        .ok_or_else(|| format!("no ROM path given and ${ROM_ENV_VAR} is not set"))?;
     let rom = PathBuf::from(rom.trim());
     if !rom.is_file() {
         return Err(format!("not a file: {}", rom.display()));
@@ -141,7 +139,9 @@ pub fn emu_start(
     };
 
     state.held.lock().unwrap().clear();
-    let save = save_path.filter(|p| !p.trim().is_empty()).map(|p| PathBuf::from(p.trim()));
+    let save = save_path
+        .filter(|p| !p.trim().is_empty())
+        .map(|p| PathBuf::from(p.trim()));
     runner.load_rom(rom, save)?;
     Ok(status_of(Some(&runner)))
 }
@@ -168,7 +168,9 @@ pub fn emu_status(state: State<EmuState>) -> EmuStatus {
 /// prefill its field instead of making the user retype it.
 #[tauri::command]
 pub fn emu_default_rom_path() -> Option<String> {
-    std::env::var(ROM_ENV_VAR).ok().filter(|p| !p.trim().is_empty())
+    std::env::var(ROM_ENV_VAR)
+        .ok()
+        .filter(|p| !p.trim().is_empty())
 }
 
 // ---------------------------------------------------------------------------
@@ -327,7 +329,9 @@ pub fn emu_flush_save(state: State<EmuState>) -> Result<(), String> {
 /// extended palettes are on) are both answered in one call.
 #[tauri::command]
 pub fn emu_probe(state: State<EmuState>, sample_frames: Option<u32>) -> Result<GpuProbe, String> {
-    state.runner()?.probe(sample_frames.unwrap_or(120).clamp(1, 3600))
+    state
+        .runner()?
+        .probe(sample_frames.unwrap_or(120).clamp(1, 3600))
 }
 
 /// Floods all 2KB of `GPU::Palette` with magenta before every frame, or stops
@@ -413,7 +417,10 @@ pub fn open_emulator_window(app: AppHandle) -> Result<(), String> {
 pub const AUTOSTART_ENV_VAR: &str = "SHIMMEROGUE_AUTOSTART_EMU";
 
 fn truthy(value: &str) -> bool {
-    matches!(value.trim().to_ascii_lowercase().as_str(), "1" | "true" | "yes" | "on")
+    matches!(
+        value.trim().to_ascii_lowercase().as_str(),
+        "1" | "true" | "yes" | "on"
+    )
 }
 
 /// Honours [`AUTOSTART_ENV_VAR`]. Called from `lib.rs`'s setup hook; failures

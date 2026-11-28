@@ -32,16 +32,16 @@ impl VariantTier {
         }
     }
 
-    /// Draft odds string as quoted in the project brief, e.g. "1 in 10,000".
+    /// Baseline odds string as quoted in the project brief, e.g. "1 in 10,000".
     pub fn odds_label(&self) -> &'static str {
         match self {
             VariantTier::None => "—",
-            VariantTier::Dewkissed => "1 in 200",
-            VariantTier::Stormborn => "1 in 1,000",
-            VariantTier::Eclipsed => "1 in 5,000",
-            VariantTier::Prismatic => "1 in 10,000",
-            VariantTier::FossilTouched => "1 in 20,000",
-            VariantTier::Void => "1 in 100,000",
+            VariantTier::Dewkissed => "1 in 125",
+            VariantTier::Stormborn => "1 in 625",
+            VariantTier::Eclipsed => "1 in 3,125",
+            VariantTier::Prismatic => "1 in 6,250",
+            VariantTier::FossilTouched => "1 in 12,500",
+            VariantTier::Void => "1 in 62,500",
         }
     }
 }
@@ -54,6 +54,37 @@ pub enum RunMode {
     Custom,
 }
 
+impl Default for RunMode {
+    fn default() -> Self {
+        RunMode::Classic
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CustomRunRules {
+    pub one_encounter_per_area: bool,
+    pub permadeath: bool,
+    pub level_cap: bool,
+}
+
+impl Default for CustomRunRules {
+    fn default() -> Self {
+        CustomRunRules {
+            one_encounter_per_area: true,
+            permadeath: true,
+            level_cap: true,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunSetup {
+    pub mode: RunMode,
+    pub custom_rules: CustomRunRules,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunState {
@@ -64,8 +95,19 @@ pub struct RunState {
     pub currency: u64,
     pub is_golden_run: bool,
     /// Whether the live memory bridge can currently reach RetroArch + the
-    /// running game. `timer_seconds` only advances while this is true.
+    /// running game. `timer_seconds` advances only for a started run while
+    /// this is true.
     pub connected: bool,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunStartResult {
+    pub run: RunState,
+    pub setup: RunSetup,
+    pub rules: ActiveRules,
+    pub area: AreaState,
+    pub log: Vec<LogEntry>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

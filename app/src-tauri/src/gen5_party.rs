@@ -67,10 +67,30 @@ pub const PARTY_SLOT_STRIDE: usize = PARTY_LEN;
 /// each physical position, indexed by `(PID >> 0xD) % 24`. Standard table used
 /// identically across essentially every Gen 4/5 save/RAM tool.
 const BLOCK_ORDER: [[u8; 4]; 24] = [
-    [0, 1, 2, 3], [0, 1, 3, 2], [0, 2, 1, 3], [0, 2, 3, 1], [0, 3, 1, 2], [0, 3, 2, 1],
-    [1, 0, 2, 3], [1, 0, 3, 2], [1, 2, 0, 3], [1, 2, 3, 0], [1, 3, 0, 2], [1, 3, 2, 0],
-    [2, 0, 1, 3], [2, 0, 3, 1], [2, 1, 0, 3], [2, 1, 3, 0], [2, 3, 0, 1], [2, 3, 1, 0],
-    [3, 0, 1, 2], [3, 0, 2, 1], [3, 1, 0, 2], [3, 1, 2, 0], [3, 2, 0, 1], [3, 2, 1, 0],
+    [0, 1, 2, 3],
+    [0, 1, 3, 2],
+    [0, 2, 1, 3],
+    [0, 2, 3, 1],
+    [0, 3, 1, 2],
+    [0, 3, 2, 1],
+    [1, 0, 2, 3],
+    [1, 0, 3, 2],
+    [1, 2, 0, 3],
+    [1, 2, 3, 0],
+    [1, 3, 0, 2],
+    [1, 3, 2, 0],
+    [2, 0, 1, 3],
+    [2, 0, 3, 1],
+    [2, 1, 0, 3],
+    [2, 1, 3, 0],
+    [2, 3, 0, 1],
+    [2, 3, 1, 0],
+    [3, 0, 1, 2],
+    [3, 0, 2, 1],
+    [3, 1, 0, 2],
+    [3, 1, 2, 0],
+    [3, 2, 0, 1],
+    [3, 2, 1, 0],
 ];
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -132,7 +152,11 @@ pub fn decrypt_party_pokemon(raw: &[u8]) -> Option<PartyPokemon> {
     }
     let level = blocks[3][0x1C]; // logical block 3, offset 0x1C - empirically confirmed live
 
-    Some(PartyPokemon { species, level, hp: None })
+    Some(PartyPokemon {
+        species,
+        level,
+        hp: None,
+    })
 }
 
 #[cfg(test)]
@@ -149,7 +173,10 @@ mod tests {
         decrypt_blocks(0xBEEF, &mut data);
         assert_ne!(data, original, "keystream should actually change the bytes");
         decrypt_blocks(0xBEEF, &mut data);
-        assert_eq!(data, original, "applying the same keystream twice must restore the original");
+        assert_eq!(
+            data, original,
+            "applying the same keystream twice must restore the original"
+        );
     }
 
     #[test]
